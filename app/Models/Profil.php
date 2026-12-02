@@ -62,6 +62,45 @@ class Profil extends Model
         'motif_depart',
         'grade',
         'h',
+        'lieu_naissance',
+        'email_personnel',
+        'telephone_professionnel',
+        'adresse',
+        'ayants_droit',
+        'adhesion_assurance',
+        'assureur',
+        'taux_couverture',
+        'beneficiaires_assurance',
+        'direction',
+        'code_poste',
+        'famille_metier',
+        'niveau',
+        'equipe',
+        'responsable_fonctionnel_id',
+        'niveau_hierarchique',
+        'nombre_supervises',
+        'statut_professionnel',
+        'date_debut_essai',
+        'date_fin_essai',
+        'validation_essai',
+        'pays',
+        'ville',
+        'mode_travail',
+        'date_derniere_affectation',
+        'piece_identite_nom',
+        'piece_identite_chemin',
+        'document_contrat_nom',
+        'document_contrat_chemin',
+        'photo_identite_nom',
+        'photo_identite_chemin',
+        'cv_nom',
+        'cv_chemin',
+        'cv_document_id',
+        'signature',
+        'signature_enregistree_at',
+        'poste_rec',
+        'niveau_rec',
+        'domaine_rec',
     ];
 
     protected $casts = [
@@ -71,7 +110,15 @@ class Profil extends Model
         'date_embauche' => 'date',
         'date_entree' => 'date',
         'date_sortie' => 'date',
+        'date_debut_essai' => 'date',
+        'date_fin_essai' => 'date',
+        'date_derniere_affectation' => 'date',
+        'cv_document_id' => 'integer',
         'dossier_a_jour' => 'boolean',
+        'adhesion_assurance' => 'boolean',
+        'ayants_droit' => 'array',
+        'beneficiaires_assurance' => 'array',
+        'nombre_supervises' => 'integer',
         'age' => 'integer',
         'nombre_enfants' => 'integer',
         'pointage_demande_at' => 'datetime',
@@ -105,6 +152,11 @@ class Profil extends Model
         return $this->belongsTo(Profil::class, 'n_plus_1_id');
     }
 
+    public function responsableFonctionnel()
+    {
+        return $this->belongsTo(Profil::class, 'responsable_fonctionnel_id');
+    }
+
     public function nPlus2()
     {
         return $this->belongsTo(Profil::class, 'n_plus_2_id');
@@ -134,6 +186,26 @@ class Profil extends Model
     public function mouvements()
     {
         return $this->hasMany(ProfilMouvement::class, 'profil_id')->orderByDesc('date_effet')->orderByDesc('id');
+    }
+
+    public function remunerations()
+    {
+        return $this->hasMany(ProfilRemuneration::class, 'profil_id')->orderBy('date_effet')->orderBy('id');
+    }
+
+    public function evaluations()
+    {
+        return $this->hasMany(ProfilEvaluation::class, 'profil_id')->orderByDesc('annee')->orderByDesc('id');
+    }
+
+    public function documentsAnnexes()
+    {
+        return $this->hasMany(ProfilDocument::class, 'profil_id')->orderByDesc('id');
+    }
+
+    public function formations()
+    {
+        return $this->hasMany(ProfilFormation::class, 'profil_id')->orderByDesc('id');
     }
 
     // Méthodes alias pour compatibilité ascendante

@@ -87,17 +87,22 @@ const isExecuteurIt = computed(() => (page.props.auth as any)?.isExecuteurIt || 
 const currentProfil = computed(() => (page.props.auth as any)?.profil || null);
 
 // Fonction pour vérifier si l'utilisateur peut valider N+1 (admin peut voir mais pas valider)
+const memeProfil = (valeur: number | null | undefined, profilId: number) =>
+    valeur != null && Number(valeur) === Number(profilId);
+
 const canValidateN1 = (habilitation: Habilitation) => {
-    if (habilitation.status !== 'pending_n1') return false;
-    if (!currentProfil.value || !habilitation.requester) return false;
-    return habilitation.requester.n_plus_1_id === currentProfil.value.id;
+    if (habilitation.status !== 'pending_n1' || !currentProfil.value) return false;
+    const id = currentProfil.value.id;
+    return memeProfil(habilitation.requester?.n_plus_1_id, id)
+        || memeProfil(habilitation.beneficiary?.n_plus_1_id, id);
 };
 
 // Fonction pour vérifier si l'utilisateur peut valider N+2 (admin peut voir mais pas valider)
 const canValidateN2 = (habilitation: Habilitation) => {
-    if (habilitation.status !== 'pending_n2') return false;
-    if (!currentProfil.value || !habilitation.requester) return false;
-    return habilitation.requester.n_plus_2_id === currentProfil.value.id;
+    if (habilitation.status !== 'pending_n2' || !currentProfil.value) return false;
+    const id = currentProfil.value.id;
+    return memeProfil(habilitation.requester?.n_plus_2_id, id)
+        || memeProfil(habilitation.beneficiary?.n_plus_2_id, id);
 };
 
 // Fonction pour vérifier si l'utilisateur peut valider le Contrôle (admin peut voir mais pas valider)

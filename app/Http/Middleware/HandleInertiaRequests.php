@@ -3,8 +3,11 @@
 namespace App\Http\Middleware;
 
 use App\Models\SigStaff;
+use App\Support\DemandesEnAttente;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Inertia\Middleware;
 
 class HandleInertiaRequests extends Middleware
@@ -44,6 +47,7 @@ class HandleInertiaRequests extends Middleware
         $roles = [];
 
         $sigStaffFiche = ['exists' => false, 'id' => null];
+        $derniereConnexion = null;
         if ($user) {
             $user->load('roles');
             $user->profilCollaborateurAssocie();
@@ -61,6 +65,19 @@ class HandleInertiaRequests extends Middleware
                     'id' => $sig?->id,
                 ];
             }
+
+            $horodatage = $request->session()->get('derniere_connexion_affichee');
+            if (! is_int($horodatage)) {
+                $precedente = DB::table('sessions')
+                    ->where('user_id', $user->id)
+                    ->where('id', '!=', $request->session()->getId())
+                    ->max('last_activity');
+                $horodatage = $precedente ? (int) $precedente : now()->getTimestamp();
+                $request->session()->put('derniere_connexion_affichee', $horodatage);
+            }
+            $derniereConnexion = Carbon::createFromTimestamp($horodatage)
+                ->timezone(config('app.timezone'))
+                ->format('d/m/Y \à H:i');
         }
 
         return [
@@ -69,12 +86,14 @@ class HandleInertiaRequests extends Middleware
             'csrf_token' => csrf_token(),
             'flash' => [
                 'success' => $request->session()->get('success'),
+                'import_erreurs' => $request->session()->get('import_erreurs', []),
                 'error' => $request->session()->get('error'),
             ],
             'name' => config('app.name'),
             'quote' => ['message' => trim($message), 'author' => trim($author)],
             'auth' => [
                 'user' => $user,
+                'derniereConnexion' => $derniereConnexion,
                 'profil' => $profil,
                 'roles' => $roles,
                 'isAdmin' => $user ? $user->isAdmin() : false,
@@ -82,7 +101,9 @@ class HandleInertiaRequests extends Middleware
                 'isMetier' => $user ? $user->isMetier() : false,
                 'isControle' => $user ? $user->isControle() : false,
                 'isRh' => $user ? ($user->isRh() || in_array('rh', $roles, true)) : false,
-                'isResponsableRh' => $user ? ($user->isResponsableRh() || in_array('responsable_rh', $roles, true)) : false,
+                'isResponsableRh' => $user ? ($user->isResponsableRh() || in_array('responsable_rh', $roles, true) || in_array('responsable-rh', $roles, true)) : false,
+                'peutGererRemuneration' => $user ? $user->peutGererRemuneration() : false,
+                'peutGererPerformance' => $user ? $user->peutGererPerformance() : false,
                 'isAudit' => $user ? $user->isAudit() : false,
                 'canVoirHistoriqueMissions' => $user ? $user->peutVoirHistoriqueMissions() : false,
                 'isFacilities' => $user ? $user->isFacilities() : false,
@@ -99,6 +120,7 @@ class HandleInertiaRequests extends Middleware
                 'primaryFilialeId' => $user ? $user->primaryFilialeId() : null,
                 'currentFilialeId' => session('current_filiale_id'),
             ],
+            'demandesEnAttente' => fn () => $user ? DemandesEnAttente::pour($user) : [],
             'sidebarOpen' => ! $request->hasCookie('sidebar_state') || $request->cookie('sidebar_state') === 'true',
         ];
     }

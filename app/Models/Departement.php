@@ -11,6 +11,8 @@ class Departement extends Model
 
     protected $fillable = [
         'nom',
+        'direction',
+        'direction_id',
         'description',
         'actif',
         'responsable_departement_id'
@@ -34,5 +36,10 @@ class Departement extends Model
     public function responsable()
     {
         return $this->belongsTo(Profil::class, 'responsable_departement_id');
+    }
+
+    public function directionRattachee()
+    {
+        return $this->belongsTo(Direction::class, 'direction_id');
     }
 }

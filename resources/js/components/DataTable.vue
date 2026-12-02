@@ -205,10 +205,10 @@ const handleItemsPerPageChange = (value: string) => {
 </script>
 
 <template>
-    <div class="rounded-lg border border-gray-200 bg-white">
+    <div class="overflow-hidden rounded-[12px] border border-[#E2E8F0] bg-white shadow-[0_1px_2px_rgb(15_23_42/0.06)]">
         <div class="overflow-x-auto -mx-4 sm:mx-0">
-            <table class="min-w-full divide-y divide-gray-200">
-                <thead class="bg-gray-50 border-b border-gray-200">
+            <table class="min-w-full divide-y divide-[#E2E8F0]">
+                <thead class="border-b border-[#E2E8F0] bg-[#F8FAFC]">
                     <tr>
                         <th v-if="isSelectable" class="w-12 px-4 py-3">
                             <Checkbox
@@ -221,7 +221,7 @@ const handleItemsPerPageChange = (value: string) => {
                         <th
                             v-for="column in columns"
                             :key="column.key"
-                            class="px-4 py-3 text-left text-sm font-semibold text-gray-700 uppercase tracking-wider"
+                            class="px-4 py-3 text-left text-[13px] font-medium text-[#64748B]"
                         >
                             <div class="flex items-center gap-2">
                                 <span>{{ column.title || column.label }}</span>
@@ -251,11 +251,11 @@ const handleItemsPerPageChange = (value: string) => {
                         </th>
                     </tr>
                 </thead>
-                <tbody class="divide-y divide-gray-200 bg-white">
+                <tbody class="divide-y divide-[#E2E8F0] bg-white">
                     <tr
                         v-for="(item, index) in tableData"
                         :key="index"
-                        class="hover:bg-gray-50 transition-colors"
+                        class="transition-colors hover:bg-[#F8FAFC]"
                     >
                         <td v-if="isSelectable" class="px-4 py-4">
                             <Checkbox
@@ -267,7 +267,7 @@ const handleItemsPerPageChange = (value: string) => {
                         <td
                             v-for="column in columns"
                             :key="column.key"
-                            class="px-4 py-4 text-base text-gray-900"
+                            class="px-4 py-4 text-sm text-[#0F172A]"
                         >
                             <!-- Support both #item.key (Vuetify style) and #cell-key (current style) -->
                             <slot
@@ -295,7 +295,7 @@ const handleItemsPerPageChange = (value: string) => {
                         </td>
                     </tr>
                     <tr v-if="tableData.length === 0">
-                        <td :colspan="columns.length + (isSelectable ? 1 : 0)" class="px-4 py-8 text-center text-base text-gray-500">
+                        <td :colspan="columns.length + (isSelectable ? 1 : 0)" class="px-4 py-8 text-center text-[13px] leading-5 text-[#64748B]">
                             Aucune donnée disponible
                         </td>
                     </tr>
@@ -306,10 +306,10 @@ const handleItemsPerPageChange = (value: string) => {
         <!-- Pagination -->
         <div
             v-if="(props.totalItems || tableData.length) > 0"
-            class="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4 border-t border-gray-200 px-4 py-3 bg-gray-50"
+            class="flex flex-col items-stretch justify-between gap-4 border-t border-[#E2E8F0] bg-white px-4 py-3 sm:flex-row sm:items-center"
         >
-            <div class="flex items-center gap-2 text-sm sm:text-base text-gray-700">
-                <span class="whitespace-nowrap">Items per page:</span>
+            <div class="flex items-center gap-2 text-[13px] leading-5 text-[#475569]">
+                <span class="whitespace-nowrap">Éléments par page</span>
                 <DropdownMenu>
                     <DropdownMenuTrigger as-child>
                         <Button variant="outline" class="h-8 w-20 justify-between">
@@ -327,7 +327,7 @@ const handleItemsPerPageChange = (value: string) => {
             </div>
 
             <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 sm:gap-4">
-                <span class="text-sm sm:text-base text-gray-700 text-center sm:text-left whitespace-nowrap">
+                <span class="whitespace-nowrap text-center text-[13px] leading-5 text-[#475569] sm:text-left">
                     Entrée {{ startItem }} à {{ endItem }} sur {{ props.totalItems || tableData.length }} Entrées
                     <span class="hidden sm:inline">(Page {{ props.currentPage }} / {{ totalPages }})</span>
                 </span>
@@ -349,7 +349,7 @@ const handleItemsPerPageChange = (value: string) => {
                                 variant="ghost"
                                 size="sm"
                                 class="h-8 w-8 text-xs sm:text-sm"
-                                :class="{ 'bg-purple-600 text-white hover:bg-purple-700': page === props.currentPage }"
+                                :class="{ 'bg-[#2563EB] text-white hover:bg-[#1D4ED8]': page === props.currentPage }"
                                 @click="() => { console.log('Page number clicked:', page); goToPage(page); }"
                             >
                                 {{ page }}

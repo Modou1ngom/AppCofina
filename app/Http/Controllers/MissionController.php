@@ -923,7 +923,7 @@ class MissionController extends Controller
 
         // Département RH : rh et responsable_rh (RRH) sont éligibles entre eux et avec le reste du département sans rôle métier
         if ($this->estDepartementRh($departementDemandeur)) {
-            $rolesRhEligibles = ['rh', 'responsable_rh'];
+            $rolesRhEligibles = ['rh', 'responsable_rh', 'responsable-rh'];
 
             if ($rolesDemandeur === [] && $rolesCandidat === []) {
                 return true;

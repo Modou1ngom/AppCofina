@@ -55,11 +55,69 @@ class HabilitationController extends Controller
     }
 
     /**
+     * Demandes en attente de validation hiérarchique pour les N-1 du profil.
+     * Le contrôle a aussi cette responsabilité, en plus de la file « contrôle permanent ».
+     */
+    private function ajouterDemandesDesNMoinsUn($query, ?Profil $profil): void
+    {
+        if ($profil === null) {
+            return;
+        }
+
+        $n1 = Profil::query()->where('n_plus_1_id', $profil->id)->pluck('id')->all();
+        $n2 = Profil::query()->where('n_plus_2_id', $profil->id)->pluck('id')->all();
+
+        if ($n1 !== []) {
+            $query->orWhere(function ($sub) use ($n1) {
+                $sub->where('status', 'pending_n1')
+                    ->where(function ($inner) use ($n1) {
+                        $inner->whereIn('requester_profile_id', $n1)
+                            ->orWhereIn('beneficiary_profile_id', $n1);
+                    });
+            });
+        }
+
+        if ($n2 !== []) {
+            $query->orWhere(function ($sub) use ($n2) {
+                $sub->where('status', 'pending_n2')
+                    ->where(function ($inner) use ($n2) {
+                        $inner->whereIn('requester_profile_id', $n2)
+                            ->orWhereIn('beneficiary_profile_id', $n2);
+                    });
+            });
+        }
+    }
+
+    private function estNPlus1DeLaDemande(Habilitation $habilitation, ?Profil $profil): bool
+    {
+        return $this->profilEstHierarchie($habilitation, $profil, 'n_plus_1_id');
+    }
+
+    private function estNPlus2DeLaDemande(Habilitation $habilitation, ?Profil $profil): bool
+    {
+        return $this->profilEstHierarchie($habilitation, $profil, 'n_plus_2_id');
+    }
+
+    private function profilEstHierarchie(Habilitation $habilitation, ?Profil $profil, string $colonne): bool
+    {
+        if ($profil === null) {
+            return false;
+        }
+
+        $habilitation->loadMissing(['requester', 'beneficiary']);
+        $id = (int) $profil->id;
+
+        return (int) ($habilitation->requester?->{$colonne} ?? 0) === $id
+            || (int) ($habilitation->beneficiary?->{$colonne} ?? 0) === $id;
+    }
+
+    /**
      * Liste toutes les demandes d'habilitation
      */
     public function index(Request $request)
     {
         $user = Auth::user();
+        $user?->profilCollaborateurAssocie();
         $profil = $user?->profil;
         $filter = $request->query('filter', 'all'); // all, encours, termine, rejete
 
@@ -125,11 +183,12 @@ class HabilitationController extends Controller
                         });
                     }
 
-                    // Contrôle
+                    // Contrôle : file de contrôle, plus les demandes de ses N-1 à valider comme N+1 ou N+2
                     if ($user->isControle()) {
-                        $q->orWhere(function($subQ) use ($user) {
+                        $q->orWhere(function($subQ) use ($user, $profil) {
                             $subQ->where('status', 'pending_control')
                               ->orWhere('validator_control_id', $user->id);
+                            $this->ajouterDemandesDesNMoinsUn($subQ, $profil);
                         });
                     }
                 });
@@ -180,9 +239,10 @@ class HabilitationController extends Controller
                 }
                 // Contrôle
                 elseif ($user->isControle()) {
-                    $query->where(function($q) use ($user) {
+                    $query->where(function($q) use ($user, $profil) {
                         $q->where('status', 'pending_control')
                           ->orWhere('validator_control_id', $user->id);
+                        $this->ajouterDemandesDesNMoinsUn($q, $profil);
                     });
                 }
                 // Admin : périmètre filiale appliqué en fin de requête
@@ -754,11 +814,9 @@ class HabilitationController extends Controller
                     ->with('error', 'Cette étape n\'est pas accessible actuellement.');
             }
             
-            // Vérifier que l'utilisateur est le N+1 du demandeur
-            $requester = $habilitation->requester;
-            if (!$requester || !$profil || $requester->n_plus_1_id !== $profil->id) {
+            if (! $this->estNPlus1DeLaDemande($habilitation, $profil)) {
                 return redirect()->route('habilitations.show', $habilitation->id)
-                    ->with('error', 'Vous n\'êtes pas autorisé à valider cette demande. Seul le N+1 du demandeur peut valider.');
+                    ->with('error', 'Vous n\'êtes pas autorisé à valider cette demande. Seul le N+1 du demandeur ou du bénéficiaire peut valider.');
             }
         }
 
@@ -787,12 +845,11 @@ class HabilitationController extends Controller
                 ->with('error', 'Cette demande n\'est plus en attente de validation N+1.');
         }
         
-        // Vérifier que l'utilisateur est le N+1 du demandeur (sauf admin)
+        // Vérifier que l'utilisateur est le N+1 du demandeur ou du bénéficiaire (sauf admin)
         if (!$user || !$user->isAdmin()) {
-            $requester = $habilitation->requester;
-            if (!$requester || !$profil || $requester->n_plus_1_id !== $profil->id) {
+            if (! $this->estNPlus1DeLaDemande($habilitation, $profil)) {
                 return redirect()->route('habilitations.show', $habilitation->id)
-                    ->with('error', 'Vous n\'êtes pas autorisé à valider cette demande. Seul le N+1 du demandeur peut valider.');
+                    ->with('error', 'Vous n\'êtes pas autorisé à valider cette demande. Seul le N+1 du demandeur ou du bénéficiaire peut valider.');
             }
         }
         
@@ -849,11 +906,9 @@ class HabilitationController extends Controller
                     ->with('error', 'Cette étape n\'est pas accessible actuellement.');
             }
             
-            // Vérifier que l'utilisateur est le N+2 du demandeur
-            $requester = $habilitation->requester;
-            if (!$requester || !$profil || $requester->n_plus_2_id !== $profil->id) {
+            if (! $this->estNPlus2DeLaDemande($habilitation, $profil)) {
                 return redirect()->route('habilitations.show', $habilitation->id)
-                    ->with('error', 'Vous n\'êtes pas autorisé à valider cette demande. Seul le N+2 du demandeur peut valider.');
+                    ->with('error', 'Vous n\'êtes pas autorisé à valider cette demande. Seul le N+2 du demandeur ou du bénéficiaire peut valider.');
             }
         }
 
@@ -876,12 +931,11 @@ class HabilitationController extends Controller
         // Charger le demandeur avec ses relations
         $habilitation->load('requester');
         
-        // Vérifier que l'utilisateur est le N+2 du demandeur (sauf admin)
+        // Vérifier que l'utilisateur est le N+2 du demandeur ou du bénéficiaire (sauf admin)
         if (!$user || !$user->isAdmin()) {
-            $requester = $habilitation->requester;
-            if (!$requester || !$profil || $requester->n_plus_2_id !== $profil->id) {
+            if (! $this->estNPlus2DeLaDemande($habilitation, $profil)) {
                 return redirect()->route('habilitations.show', $habilitation->id)
-                    ->with('error', 'Vous n\'êtes pas autorisé à valider cette demande. Seul le N+2 du demandeur peut valider.');
+                    ->with('error', 'Vous n\'êtes pas autorisé à valider cette demande. Seul le N+2 du demandeur ou du bénéficiaire peut valider.');
             }
         }
         

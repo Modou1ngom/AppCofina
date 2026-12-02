@@ -6,6 +6,9 @@ use App\Helpers\FilialeHelper;
 use App\Models\Habilitation;
 use App\Models\Profil;
 use App\Models\Application;
+use App\Models\User;
+use App\Support\StructureTableau;
+use App\Support\TableauBordRh;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Inertia\Inertia;
@@ -16,6 +19,41 @@ class DashboardController extends Controller
     {
         $user = Auth::user();
         $profil = $user?->profil;
+
+        $peutVoirTableauRh = $user && ($user->isResponsableRh() || $user->isRh());
+
+        if ($user && ! $peutVoirTableauRh) {
+            $tableauStructure = app(StructureTableau::class);
+            $structures = $tableauStructure->structuresDuResponsable($user);
+            if ($structures !== []) {
+                $choisie = collect($structures)->firstWhere('cle', $request->query('structure')) ?? $structures[0];
+                $tableau = $tableauStructure->pourStructure($choisie, $user, (int) $request->input('annee', now()->year));
+
+                if ($tableau !== null) {
+                    return Inertia::render('DashboardStructure', [
+                        'tableau' => $tableau,
+                        'structures' => $structures,
+                        'structureCourante' => $choisie['cle'],
+                        'peutVoirTableauRh' => false,
+                    ]);
+                }
+            }
+        }
+
+        if ($peutVoirTableauRh) {
+            return Inertia::render('DashboardRh', [
+                'tableau' => app(TableauBordRh::class)->donnees($user, $request),
+                'structurePersonnelle' => null,
+            ]);
+        }
+
+        if ($user && $this->estCollaborateur($user)) {
+            $user->profilCollaborateurAssocie();
+
+            return Inertia::render('DashboardStaff', [
+                'tableau' => $this->tableauCollaborateur($user),
+            ]);
+        }
 
         // Construire la requête de base pour les habilitations selon le rôle
         $query = Habilitation::query();
@@ -331,6 +369,195 @@ class DashboardController extends Controller
             'habilitationsParMois' => $habilitationsParMois,
             'userRole' => $this->getUserRole($user),
         ]);
+    }
+
+    private function estCollaborateur(User $user): bool
+    {
+        return ! $user->isAdmin()
+            && ! $user->isRh()
+            && ! $user->isResponsableRh()
+            && ! $user->isControle()
+            && ! $user->isExecuteurIt()
+            && ! $user->isConformite()
+            && ! $user->isFinance()
+            && ! $user->isDga()
+            && ! $user->isMd()
+            && ! $user->isLogistique()
+            && ! $user->isFacilities();
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function tableauCollaborateur(User $user): array
+    {
+        $profil = $user->profil;
+        $query = Habilitation::query();
+
+        if ($profil) {
+            $profilsVisibles = $profil->subordonnes()->pluck('id')->push($profil->id)->all();
+            $profilsNPlus1 = Profil::query()->where('n_plus_1_id', $profil->id)->pluck('id')->all();
+            $profilsNPlus2 = Profil::query()->where('n_plus_2_id', $profil->id)->pluck('id')->all();
+
+            $query->where(function ($q) use ($user, $profilsVisibles, $profilsNPlus1, $profilsNPlus2) {
+                $q->whereIn('requester_profile_id', $profilsVisibles)
+                    ->orWhereIn('beneficiary_profile_id', $profilsVisibles)
+                    ->orWhere('validator_n1_id', $user->id)
+                    ->orWhere('validator_n2_id', $user->id)
+                    ->orWhere(function ($subQ) use ($profilsNPlus1) {
+                        $subQ->whereIn('requester_profile_id', $profilsNPlus1)
+                            ->where('status', 'pending_n1');
+                    })
+                    ->orWhere(function ($subQ) use ($profilsNPlus2) {
+                        $subQ->whereIn('requester_profile_id', $profilsNPlus2)
+                            ->where('status', 'pending_n2');
+                    });
+            });
+        } else {
+            $query->whereRaw('0 = 1');
+        }
+
+        $user->applyHabilitationFilialeScope($query);
+
+        $enCours = (clone $query)->whereIn('status', [
+            'pending_n1',
+            'pending_n2',
+            'pending_control',
+            'approved',
+            'in_progress',
+        ])->count();
+
+        $recentes = (clone $query)
+            ->with(['requester:id,nom,prenom', 'beneficiary:id,nom,prenom'])
+            ->orderByDesc('created_at')
+            ->limit(5)
+            ->get()
+            ->map(function (Habilitation $habilitation) {
+                return [
+                    'id' => $habilitation->id,
+                    'href' => '/habilitations/'.$habilitation->id,
+                    'type' => $this->libelleTypeHabilitation($habilitation->request_type),
+                    'statut' => $this->libelleStatutHabilitation($habilitation->status),
+                    'beneficiaire' => $this->nomPersonne($habilitation->beneficiary),
+                    'demandeur' => $this->nomPersonne($habilitation->requester),
+                    'date' => $habilitation->created_at?->isoFormat('D MMM YYYY'),
+                ];
+            })
+            ->values();
+
+        $actions = [];
+        if ($profil) {
+            $n1 = Habilitation::query()
+                ->where('status', 'pending_n1')
+                ->whereHas('requester', fn ($q) => $q->where('n_plus_1_id', $profil->id))
+                ->count();
+            if ($n1 > 0) {
+                $actions[] = [
+                    'libelle' => 'Habilitations à valider comme N+1',
+                    'compte' => $n1,
+                    'href' => '/habilitations?filter=encours',
+                ];
+            }
+            $n2 = Habilitation::query()
+                ->where('status', 'pending_n2')
+                ->whereHas('requester', fn ($q) => $q->where('n_plus_2_id', $profil->id))
+                ->count();
+            if ($n2 > 0) {
+                $actions[] = [
+                    'libelle' => 'Habilitations à valider comme N+2',
+                    'compte' => $n2,
+                    'href' => '/habilitations?filter=encours',
+                ];
+            }
+        }
+
+        return [
+            'titre' => 'Tableau de bord',
+            'fiche' => $profil ? $this->resumeFiche($profil) : null,
+            'habilitations' => [
+                'total' => (clone $query)->count(),
+                'en_cours' => $enCours,
+                'terminees' => (clone $query)->where('status', 'completed')->count(),
+            ],
+            'recentes' => $recentes,
+            'actions' => $actions,
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function resumeFiche(Profil $profil): array
+    {
+        $debut = $profil->date_embauche ?? $profil->date_entree;
+        $direction = trim((string) $profil->direction);
+        $departement = trim((string) $profil->departement);
+
+        return [
+            'id' => $profil->id,
+            'href' => '/profils/'.$profil->id,
+            'prenom' => $profil->prenom,
+            'nom' => $profil->nom,
+            'fonction' => filled($profil->fonction) ? $profil->fonction : 'Non renseignée',
+            'matricule' => $profil->matricule,
+            'entite' => filled($profil->entite) ? $profil->entite : ($profil->filiale?->nom ?: 'Non renseignée'),
+            'direction' => $direction !== '' ? $direction : 'Non renseignée',
+            'departement' => $departement !== '' && strcasecmp($departement, $direction) !== 0 ? $departement : null,
+            'site' => filled($profil->site) ? $profil->site : 'Non renseigné',
+            'contrat' => filled($profil->type_contrat) ? $profil->type_contrat : 'Non renseigné',
+            'entree' => $profil->date_entree?->isoFormat('D MMM YYYY') ?? 'Non renseignée',
+            'anciennete' => $debut ? Profil::formatAnciennete($debut) : 'Non renseignée',
+            'statut' => $this->libellePresence($profil),
+            'photo' => filled($profil->photo_identite_chemin),
+        ];
+    }
+
+    private function libellePresence(Profil $profil): string
+    {
+        if ($profil->pointage_statut === Profil::POINTAGE_EN_ATTENTE) {
+            return 'En attente de pointage';
+        }
+        if ($profil->statut_professionnel === 'suspendu') {
+            return 'Suspendu';
+        }
+        if ($profil->statut !== 'actif' || $profil->statut_professionnel === 'sorti') {
+            return 'Sorti';
+        }
+
+        return 'En poste';
+    }
+
+    private function nomPersonne(?Profil $profil): string
+    {
+        $nom = trim(($profil->prenom ?? '').' '.($profil->nom ?? ''));
+
+        return $nom !== '' ? $nom : 'Non renseigné';
+    }
+
+    private function libelleTypeHabilitation(?string $type): string
+    {
+        return match ($type) {
+            'Creation' => 'Création',
+            'Modification' => 'Modification',
+            'Desactivation' => 'Désactivation',
+            'Suppression' => 'Suppression',
+            default => filled($type) ? $type : 'Non renseigné',
+        };
+    }
+
+    private function libelleStatutHabilitation(?string $statut): string
+    {
+        return match ($statut) {
+            'draft' => 'Brouillon',
+            'pending_n1' => 'En attente N+1',
+            'pending_n2' => 'En attente N+2',
+            'pending_control' => 'En attente contrôle',
+            'approved' => 'Approuvée',
+            'in_progress' => 'En cours',
+            'completed' => 'Terminée',
+            'rejected' => 'Rejetée',
+            default => filled($statut) ? $statut : 'Non renseigné',
+        };
     }
 
     /**

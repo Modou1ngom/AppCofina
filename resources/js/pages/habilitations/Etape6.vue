@@ -84,13 +84,13 @@ const submit = () => {
     <AppLayout :breadcrumbs="breadcrumbs">
         <div class="flex flex-col gap-6 p-6">
             <div class="mb-6">
-                <h1 class="text-2xl font-bold bg-primary text-primary-foreground px-6 py-3 rounded-lg mb-3">ÉTAPE 6 : EXÉCUTION IT</h1>
+                <h1 class="text-2xl font-bold bg-[hsl(0_100%_45%)] text-white px-6 py-3 rounded-lg mb-3">ÉTAPE 6 : EXÉCUTION IT</h1>
                 <p class="text-muted-foreground mt-1">Exécuter la demande d'habilitation et envoyer les notifications</p>
             </div>
 
             <!-- Informations de la demande -->
             <div class="rounded-lg border border-sidebar-border bg-card p-6 space-y-4">
-                <h3 class="text-lg font-semibold bg-primary text-primary-foreground px-4 py-2 -mx-6 -mt-6 mb-4 rounded-t-lg">Résumé de la demande</h3>
+                <h3 class="text-lg font-semibold bg-[hsl(0_100%_45%)] text-white px-4 py-2 -mx-6 -mt-6 mb-4 rounded-t-lg">Résumé de la demande</h3>
                 
                 <div class="grid gap-4 md:grid-cols-2">
                     <div class="space-y-2">
@@ -164,7 +164,7 @@ const submit = () => {
                 <form @submit.prevent="submit" class="space-y-6">
                     <!-- Commentaire -->
                     <div class="space-y-4">
-                        <h2 class="text-lg font-semibold bg-primary text-primary-foreground px-4 py-2 rounded-md">Commentaire (optionnel)</h2>
+                        <h2 class="text-lg font-semibold bg-[hsl(0_100%_45%)] text-white px-4 py-2 rounded-md">Commentaire (optionnel)</h2>
                         
                         <div class="grid gap-2">
                             <Label for="comment_it">Commentaire sur l'exécution</Label>
@@ -182,7 +182,7 @@ const submit = () => {
 
                     <!-- Notifications -->
                     <div class="space-y-4">
-                        <h2 class="text-lg font-semibold bg-primary text-primary-foreground px-4 py-2 rounded-md">Notifications</h2>
+                        <h2 class="text-lg font-semibold bg-[hsl(0_100%_45%)] text-white px-4 py-2 rounded-md">Notifications</h2>
                         
                         <div class="space-y-3">
                             <div class="flex items-center space-x-2">

@@ -29,7 +29,6 @@ class ProfilExcelImport
             'email professionnel',
             'email professionnelle',
             'email pro',
-            'email personnel',
             'mail professionnel',
             'mail pro',
             'e_mail',
@@ -39,6 +38,13 @@ class ProfilExcelImport
             'compte mail',
             'upn',
             'user principal name',
+        ],
+        'email_personnel' => [
+            'email personnel',
+            'e-mail personnel',
+            'mail personnel',
+            'adresse email personnelle',
+            'adresse e-mail personnelle',
         ],
         'login' => [
             'login',
@@ -66,10 +72,111 @@ class ProfilExcelImport
             'n° téléphone',
         ],
         'fonction' => ['fonction', 'function', 'poste', 'job', 'position', 'intitule poste', 'intitulé poste'],
-        'departement' => ['departement', 'département', 'department', 'dept', 'direction'],
-        'site' => ['site', 'agence', 'agency', 'location', 'lieu'],
-        'numero_compte' => ['numero de compte', 'numéro de compte', 'numero_compte', 'num_compte', 'compte', 'n° compte'],
-        'code_agence' => ['code agence', 'code_agence', 'agence code', 'branch_code', 'code agence'],
+        'departement' => ['departement', 'département', 'department', 'dept'],
+        'direction' => ['direction', 'direction rattachement', 'direction de rattachement'],
+        'site' => ['site', 'agence', 'agency', 'location'],
+        'filiale' => ['filiale', 'filiale nom', 'nom filiale', 'subsidiary'],
+        'numero_compte' => ['numero de compte', 'numéro de compte', 'numero_compte', 'num_compte', 'n° compte', 'n compte'],
+        'code_agence' => ['code agence', 'code_agence', 'agence code', 'branch_code'],
+        'telephone_professionnel' => [
+            'telephone professionnel',
+            'téléphone professionnel',
+            'tel professionnel',
+            'tel pro',
+            'phone professionnel',
+            'n telephone professionnel',
+        ],
+        'adresse' => ['adresse', 'address', 'adresse postale', 'adresse complete', 'adresse complète'],
+        'lieu_naissance' => ['lieu de naissance', 'lieu naissance', 'lieu_naissance', 'birth place', 'place of birth'],
+        'pays' => ['pays', 'country', 'pays residence', 'pays de residence'],
+        'ville' => ['ville', 'city', 'commune'],
+        'mode_travail' => ['mode de travail', 'mode travail', 'mode_travail', 'teletravail', 'télétravail', 'work mode'],
+        'date_derniere_affectation' => [
+            'date derniere affectation',
+            'date dernière affectation',
+            'date de derniere affectation',
+            'date de dernière affectation',
+            'derniere affectation',
+            'dernière affectation',
+        ],
+        'code_poste' => ['code poste', 'code_poste', 'code du poste', 'job code'],
+        'famille_metier' => ['famille metier', 'famille métier', 'famille_metier', 'metier', 'métier'],
+        'niveau' => ['niveau'],
+        'equipe' => ['equipe', 'équipe', 'team'],
+        'niveau_hierarchique' => [
+            'niveau hierarchique',
+            'niveau hiérarchique',
+            'niveau_hierarchique',
+            'echelon',
+            'échelon',
+        ],
+        'nombre_supervises' => [
+            'nombre supervises',
+            'nombre supervisés',
+            'nombre_supervises',
+            'nb supervises',
+            'nb supervisés',
+            'effectifs supervises',
+        ],
+        'statut_professionnel' => [
+            'statut professionnel',
+            'statut_professionnel',
+            'statut pro',
+        ],
+        'date_debut_essai' => [
+            'date debut essai',
+            'date début essai',
+            'date de debut essai',
+            'date de début essai',
+            'debut essai',
+            'début essai',
+        ],
+        'date_fin_essai' => [
+            'date fin essai',
+            'date de fin essai',
+            'fin essai',
+            'fin de periode d essai',
+            'fin de période d\'essai',
+        ],
+        'validation_essai' => ['validation essai', 'validation_essai', 'essai valide', 'essai validé'],
+        'adhesion_assurance' => [
+            'adhesion assurance',
+            'adhésion assurance',
+            'adhesion_assurance',
+            'assure',
+            'assuré',
+        ],
+        'assureur' => ['assureur', 'compagnie assurance', 'assurance'],
+        'taux_couverture' => ['taux de couverture', 'taux couverture', 'taux_couverture', 'couverture'],
+        'responsable_fonctionnel' => [
+            'responsable fonctionnel',
+            'responsable_fonctionnel',
+            'n fonctionnel',
+            'manager fonctionnel',
+        ],
+        'responsable_fonctionnel_matricule' => [
+            'responsable fonctionnel (matricule)',
+            'responsable fonctionnel matricule',
+            'matricule responsable fonctionnel',
+        ],
+        'n_plus_1_matricule' => [
+            'n+1 (matricule)',
+            'n+1 matricule',
+            'matricule n+1',
+            'matricule n + 1',
+        ],
+        'n_plus_2' => [
+            'n+2',
+            'n_plus_2',
+            'n plus 2',
+            'n+2 (nom prenom)',
+            'n+2 (nom prénom)',
+        ],
+        'n_plus_2_matricule' => [
+            'n+2 (matricule)',
+            'n+2 matricule',
+            'matricule n+2',
+        ],
         'type_contrat' => [
             'type_contrat',
             'type contrat',
@@ -87,7 +194,7 @@ class ProfilExcelImport
             'cdi/cdd',
             'cdi cdd',
         ],
-        'statut' => ['status', 'etat', 'état', 'statut actif', 'statut collaborateur'],
+        'statut' => ['statut', 'status', 'etat', 'état', 'statut actif', 'statut collaborateur'],
         'statut_rh' => ['statut rh', 'statut_rh', 'classification statut', 'statut rh'],
         'entite' => ['entite', 'entité', 'entity'],
         'nationalite' => ['nationalite', 'nationalité', 'nationality'],
@@ -131,6 +238,9 @@ class ProfilExcelImport
         'anciennete' => ['anciennete', 'ancienneté'],
         'motif_depart' => ['motifs', 'motif', 'motif de depart', 'motif de départ', 'motifs de depart'],
         'grade' => ['grade'],
+        'poste_rec' => ['poste rec', 'poste_rec'],
+        'niveau_rec' => ['niveau rec', 'niveau_rec'],
+        'domaine_rec' => ['domaine rec', 'domaine_rec'],
         'h' => ['h'],
         'numero_carte_assurance' => [
             'n carte assurance',
@@ -233,6 +343,12 @@ class ProfilExcelImport
                 continue;
             }
             foreach ($headerMap as $headerKey => $index) {
+                if ($dbColumn === 'email' && str_contains($headerKey, 'personnel')) {
+                    continue;
+                }
+                if ($dbColumn === 'telephone' && str_contains($headerKey, 'professionnel')) {
+                    continue;
+                }
                 foreach ($needles as $needle) {
                     if (str_contains($headerKey, self::normalizeHeaderKey($needle))) {
                         $mapped[$dbColumn] = $index;

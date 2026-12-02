@@ -3,9 +3,12 @@
 namespace App\Http\Controllers;
 
 use App\Models\Departement;
+use App\Models\Direction;
 use App\Models\Profil;
-use App\Services\ProfilUserProvisioningService;
+use App\Models\User;
+use App\Support\StructureTableau;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Inertia\Inertia;
 
 class DepartementController extends Controller
@@ -16,7 +19,7 @@ class DepartementController extends Controller
     public function index(Request $request)
     {
         $perPage = (int) $request->get('per_page', 5);
-        $departements = Departement::orderBy('nom')->paginate($perPage);
+        $departements = Departement::with('responsable:id,prenom,nom,matricule')->orderBy('nom')->paginate($perPage);
 
         // Compter le nombre de profils par département
         $departements->each(function ($departement) {
@@ -25,6 +28,7 @@ class DepartementController extends Controller
 
         return Inertia::render('departements/Index', [
             'departements' => $departements,
+            'peutGerer' => ($request->user()?->isExecuteurIt() ?? false) && $request->query('vue') === 'administration',
         ]);
     }
 
@@ -33,7 +37,11 @@ class DepartementController extends Controller
      */
     public function create()
     {
-        return Inertia::render('departements/Create');
+        $this->autoriserAdministration();
+        return Inertia::render('departements/Create', [
+            'directions' => Direction::query()->where('actif', true)->orderBy('nom')->get(['id', 'nom']),
+            'profils' => $this->profilsChoix(),
+        ]);
     }
 
     /**
@@ -41,43 +49,27 @@ class DepartementController extends Controller
      */
     public function store(Request $request)
     {
+        $this->autoriserAdministration();
         $validated = $request->validate([
             'nom' => 'required|string|max:255|unique:departements,nom',
+            'direction_id' => 'required|exists:directions,id',
             'description' => 'nullable|string',
             'actif' => 'required|in:actif,inactif',
-            // Informations du responsable
-            'responsable_nom' => 'nullable|string|max:255',
-            'responsable_prenom' => 'nullable|string|max:255',
-            'responsable_email' => 'nullable|email|unique:profiles,email',
-            'responsable_telephone' => ['nullable', 'string', 'max:20', 'regex:/^(\\+221|00221|221)?[0-9]{9}$/'],
-            'responsable_fonction' => 'nullable|string|max:255',
+            'responsable_departement_id' => 'required|exists:profiles,id',
+        ], [
+            'direction_id.required' => 'Choisissez la direction à laquelle ce département est rattaché.',
+            'responsable_departement_id.required' => 'Choisissez le responsable du département.',
         ]);
 
-        $responsableId = null;
-
-        // Créer le profil du responsable si les informations sont fournies
-        if (! empty($validated['responsable_nom']) && ! empty($validated['responsable_prenom'])) {
-            $responsable = Profil::create([
-                'nom' => $validated['responsable_nom'],
-                'prenom' => $validated['responsable_prenom'],
-                'matricule' => Profil::generateMatricule(),
-                'fonction' => $validated['responsable_fonction'] ?? null,
-                'departement' => $validated['nom'], // Le nom du département
-                'email' => $validated['responsable_email'] ?? null,
-                'telephone' => $validated['responsable_telephone'] ?? null,
-                'statut' => 'actif',
-            ]);
-
-            app(ProfilUserProvisioningService::class)->provisionUserForProfil($responsable);
-
-            $responsableId = $responsable->id;
-        }
+        $direction = $this->directionChoisie($validated['direction_id']);
 
         Departement::create([
             'nom' => $validated['nom'],
+            'direction_id' => $direction->id,
+            'direction' => $direction->nom,
             'description' => $validated['description'] ?? null,
             'actif' => $validated['actif'] === 'actif',
-            'responsable_departement_id' => $responsableId,
+            'responsable_departement_id' => $validated['responsable_departement_id'],
         ]);
 
         return redirect()->route('departements.index')
@@ -87,14 +79,18 @@ class DepartementController extends Controller
     /**
      * Display the specified resource.
      */
-    public function show(Departement $departement)
+    public function show(Request $request, Departement $departement)
     {
-        $departement->load('responsable');
-        $profils = Profil::where('departement', $departement->nom)->get();
+        $user = $request->user();
+        abort_unless($user instanceof User, 403);
 
         return Inertia::render('departements/Show', [
-            'departement' => $departement,
-            'profils' => $profils,
+            'tableau' => app(StructureTableau::class)->pourDepartement(
+                $departement,
+                $user,
+                (int) $request->input('annee', now()->year),
+            ),
+            'peutModifier' => $user->isExecuteurIt(),
         ]);
     }
 
@@ -103,10 +99,13 @@ class DepartementController extends Controller
      */
     public function edit(Departement $departement)
     {
+        $this->autoriserAdministration();
         $departement->load('responsable');
 
         return Inertia::render('departements/Edit', [
             'departement' => $departement,
+            'directions' => Direction::query()->where('actif', true)->orderBy('nom')->get(['id', 'nom']),
+            'profils' => $this->profilsChoix(),
         ]);
     }
 
@@ -115,66 +114,27 @@ class DepartementController extends Controller
      */
     public function update(Request $request, Departement $departement)
     {
-        $emailRule = 'nullable|email';
-        if ($departement->responsable_departement_id) {
-            $emailRule .= '|unique:profiles,email,'.$departement->responsable_departement_id;
-        } else {
-            $emailRule .= '|unique:profiles,email';
-        }
-
+        $this->autoriserAdministration();
         $validated = $request->validate([
             'nom' => 'required|string|max:255|unique:departements,nom,'.$departement->id,
+            'direction_id' => 'required|exists:directions,id',
             'description' => 'nullable|string',
             'actif' => 'required|in:actif,inactif',
-            // Informations du responsable
-            'responsable_nom' => 'nullable|string|max:255',
-            'responsable_prenom' => 'nullable|string|max:255',
-            'responsable_email' => $emailRule,
-            'responsable_telephone' => ['nullable', 'string', 'max:20', 'regex:/^(\\+221|00221|221)?[0-9]{9}$/'],
-            'responsable_fonction' => 'nullable|string|max:255',
+            'responsable_departement_id' => 'required|exists:profiles,id',
+        ], [
+            'direction_id.required' => 'Choisissez la direction à laquelle ce département est rattaché.',
+            'responsable_departement_id.required' => 'Choisissez le responsable du département.',
         ]);
 
-        $responsableId = $departement->responsable_departement_id;
-
-        // Si un responsable existe déjà, le mettre à jour
-        if ($responsableId && ! empty($validated['responsable_nom']) && ! empty($validated['responsable_prenom'])) {
-            $responsable = Profil::find($responsableId);
-            if ($responsable) {
-                $responsable->update([
-                    'nom' => $validated['responsable_nom'],
-                    'prenom' => $validated['responsable_prenom'],
-                    'fonction' => $validated['responsable_fonction'] ?? $responsable->fonction,
-                    'departement' => $validated['nom'],
-                    'email' => $validated['responsable_email'] ?? $responsable->email,
-                    'telephone' => $validated['responsable_telephone'] ?? $responsable->telephone,
-                ]);
-
-                app(ProfilUserProvisioningService::class)->provisionUserForProfil($responsable->fresh());
-            }
-        }
-        // Sinon, créer un nouveau responsable si les informations sont fournies
-        elseif (! empty($validated['responsable_nom']) && ! empty($validated['responsable_prenom'])) {
-            $responsable = Profil::create([
-                'nom' => $validated['responsable_nom'],
-                'prenom' => $validated['responsable_prenom'],
-                'matricule' => Profil::generateMatricule(),
-                'fonction' => $validated['responsable_fonction'] ?? null,
-                'departement' => $validated['nom'],
-                'email' => $validated['responsable_email'] ?? null,
-                'telephone' => $validated['responsable_telephone'] ?? null,
-                'statut' => 'actif',
-            ]);
-
-            app(ProfilUserProvisioningService::class)->provisionUserForProfil($responsable);
-
-            $responsableId = $responsable->id;
-        }
+        $direction = $this->directionChoisie($validated['direction_id']);
 
         $departement->update([
             'nom' => $validated['nom'],
+            'direction_id' => $direction->id,
+            'direction' => $direction->nom,
             'description' => $validated['description'] ?? null,
             'actif' => $validated['actif'] === 'actif',
-            'responsable_departement_id' => $responsableId,
+            'responsable_departement_id' => $validated['responsable_departement_id'],
         ]);
 
         return redirect()->route('departements.index')
@@ -184,8 +144,22 @@ class DepartementController extends Controller
     /**
      * Remove the specified resource from storage.
      */
+    private function profilsChoix()
+    {
+        $query = Profil::query()->where('statut', 'actif');
+        Auth::user()?->applyProfilVisibilityScope($query);
+
+        return $query->orderBy('nom')->get(['id', 'nom', 'prenom', 'matricule']);
+    }
+
+    private function directionChoisie(int $directionId): Direction
+    {
+        return Direction::query()->findOrFail($directionId);
+    }
+
     public function destroy(Departement $departement)
     {
+        $this->autoriserAdministration();
         $departement->delete();
 
         return redirect()->route('departements.index')

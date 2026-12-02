@@ -3,11 +3,21 @@
 namespace App\Http\Controllers;
 
 use App\Exports\ProfilsExport;
+use App\Exports\ProfilsModeleExport;
+use App\Exports\RevueAccesExport;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use App\Models\Agence;
 use App\Models\Departement;
+use App\Models\Direction;
 use App\Models\Filiale;
 use App\Models\Profil;
+use App\Models\ProfilDocument;
+use App\Models\ProfilEvaluation;
+use App\Models\ProfilFormation;
+use App\Models\ProfilRemuneration;
 use App\Models\User;
+use App\Support\StaffDossierEtapes;
+use App\Support\TableauBordRh;
 use App\Services\ProfilBulkImportService;
 use App\Services\ProfilMouvementService;
 use App\Services\ProfilPointageService;
@@ -18,6 +28,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Maatwebsite\Excel\Facades\Excel;
@@ -54,6 +65,47 @@ class ProfilController extends Controller
         return $query;
     }
 
+    private function departementsActifs()
+    {
+        return Departement::query()
+            ->where('actif', true)
+            ->with('responsable:id,nom,prenom,matricule')
+            ->orderBy('nom')
+            ->get(['id', 'nom', 'direction', 'responsable_departement_id']);
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function directionsConnues(): array
+    {
+        $depuisDepartements = Departement::query()
+            ->whereNotNull('direction')
+            ->where('direction', '!=', '')
+            ->distinct()
+            ->pluck('direction');
+        $depuisProfils = Profil::query()
+            ->whereNotNull('direction')
+            ->where('direction', '!=', '')
+            ->distinct()
+            ->pluck('direction');
+
+        $depuisMenu = Direction::query()
+            ->where('actif', true)
+            ->orderBy('nom')
+            ->pluck('nom');
+
+        return $depuisMenu
+            ->merge($depuisDepartements)
+            ->merge($depuisProfils)
+            ->map(fn ($direction) => trim((string) $direction))
+            ->filter()
+            ->unique(fn (string $direction) => mb_strtolower($direction))
+            ->sort(fn (string $a, string $b) => strcasecmp($a, $b))
+            ->values()
+            ->all();
+    }
+
     /**
      * Vérifie si l'utilisateur peut accéder à un profil donné
      */
@@ -70,60 +122,7 @@ class ProfilController extends Controller
         $user = Auth::user();
         $perPage = (int) $request->get('per_page', 5);
 
-        // Construire la requête de base
-        $query = Profil::query();
-
-        if ($user) {
-            $user->applyProfilVisibilityScope($query);
-            } else {
-            $query->whereRaw('0 = 1');
-        }
-
-        // Filtre par statut
-        if ($request->has('statut') && $request->statut !== '') {
-            $query->where('statut', $request->statut);
-        }
-
-        // Filtre par département
-        if ($request->has('departement') && $request->departement) {
-            $departement = Departement::find($request->departement);
-            if ($departement) {
-                $query->where('departement', $departement->nom);
-            }
-        }
-
-        // Filtre par fonction
-        if ($request->has('fonction') && $request->fonction) {
-            $query->where('fonction', 'like', "%{$request->fonction}%");
-        }
-
-        // Filtre par site/agence
-        if ($request->has('site') && $request->site) {
-            $agence = Agence::find($request->site);
-            if ($agence) {
-                $query->where('site', $agence->nom);
-            }
-        }
-
-        // Filtre par type de contrat
-        if ($request->has('type_contrat') && $request->type_contrat) {
-            $query->where('type_contrat', $request->type_contrat);
-        }
-
-        // Filtre par recherche (nom, prénom, matricule, email)
-        if ($request->has('search') && $request->search) {
-            $search = $request->search;
-            $query->where(function ($q) use ($search) {
-                $q->where('nom', 'like', "%{$search}%")
-                    ->orWhere('prenom', 'like', "%{$search}%")
-                    ->orWhere('matricule', 'like', "%{$search}%")
-                    ->orWhere('email', 'like', "%{$search}%");
-            });
-        }
-
-        $profils = $query->orderBy('nom')
-            ->orderBy('prenom')
-            ->paginate($perPage);
+        $profils = $this->filteredProfilsQuery($request)->paginate($perPage);
 
         // Récupérer les données pour les filtres
         $departements = Departement::where('actif', true)->orderBy('nom')->get(['id', 'nom']);
@@ -146,12 +145,9 @@ class ProfilController extends Controller
         $profilsQuery = Profil::query();
         $profilsQuery = $this->applyFilialeFilter($profilsQuery, $user);
         $profils = $profilsQuery->orderBy('nom')->get(['id', 'nom', 'prenom', 'matricule']);
-        $departements = Departement::where('actif', true)
-            ->with('responsable:id,nom,prenom,matricule')
-            ->orderBy('nom')
-            ->get(['id', 'nom', 'responsable_departement_id']);
+        $departements = $this->departementsActifs();
         $agencesQuery = $this->filterAgencesByFiliale($user);
-        $agences = $agencesQuery->orderBy('nom')->get(['id', 'nom', 'filiale_id']);
+        $agences = $agencesQuery->orderBy('nom')->get(['id', 'nom', 'filiale_id', 'departement_id']);
         $filiales = Filiale::where('actif', true)->orderBy('nom')->get(['id', 'nom']);
 
         // Déterminer la filiale de l'utilisateur pour l'assignation automatique
@@ -179,9 +175,12 @@ class ProfilController extends Controller
             'profils' => $profils,
             'departements' => $departements,
             'agences' => $agences,
+            'directions' => $this->directionsConnues(),
             'filiales' => $filiales,
+            'fonctions' => $this->fonctionOptions(),
             'userFilialeId' => $userFilialeId,
             'isSuperAdmin' => $isSuperAdmin,
+            'etapes' => StaffDossierEtapes::pourCreation($user),
         ]);
     }
 
@@ -191,29 +190,74 @@ class ProfilController extends Controller
     public function store(Request $request)
     {
         $user = Auth::user();
+        $peutSensibles = StaffDossierEtapes::peutVoirRemuneration($user);
 
-        try {
-            $validated = $request->validate([
-                'nom' => 'required|string|max:255',
-                'prenom' => 'required|string|max:255',
-                'fonction' => 'nullable|string',
-                'departement' => 'nullable|string',
-                'email' => ['nullable', 'email', 'unique:profiles,email', 'unique:users,email'],
-                'telephone' => ['nullable', 'string', 'max:64', 'regex:/^[0-9+\\s\\/.()-]{6,64}$/'],
-                'site' => 'nullable|string|max:100',
-                'numero_compte' => 'nullable|string|max:255',
-                'code_agence' => 'nullable|string|max:255',
-                'filiale_id' => 'nullable|integer|exists:filiales,id',
-                'type_contrat' => 'nullable|in:CDI,CDD,Stagiaire,Autre',
-                'statut' => 'nullable|in:actif,inactif',
-                'statut_rh' => 'nullable|string|max:255',
-                'type_office' => 'nullable|in:Back Office,Front Office',
-                'n_plus_1_id' => 'nullable|exists:profiles,id',
-                'date_entree' => 'nullable|date',
-            ] + $this->rhFieldRules());
-        } catch (\Illuminate\Validation\ValidationException $e) {
-            throw $e;
+        $this->viderChampsOptionnels($request, [
+            'remuneration_date_effet',
+            'remuneration_date_decision',
+            'remuneration_nouveau_brut',
+            'remuneration_nouveau_net',
+            'remuneration_motif',
+            'remuneration_commentaire',
+            'motif_arrivee',
+            'date_naissance',
+            'date_debut_contrat',
+            'date_fin_contrat',
+            'date_embauche',
+            'date_debut_essai',
+            'date_fin_essai',
+            'date_derniere_affectation',
+            'responsable_fonctionnel_id',
+            'nombre_supervises',
+            'nombre_enfants',
+        ]);
+
+        $rules = [
+            'nom' => 'required|string|max:255',
+            'prenom' => 'required|string|max:255',
+            'fonction' => ['nullable', 'string', 'max:255'],
+            'departement' => 'nullable|string',
+            'email' => ['nullable', 'email', 'unique:profiles,email', 'unique:users,email'],
+            'telephone' => ['nullable', 'string', 'max:64', 'regex:/^[0-9+\\s\\/.()-]{6,64}$/'],
+            'site' => 'nullable|string|max:100',
+            'numero_compte' => 'nullable|string|max:255',
+            'code_agence' => 'nullable|string|max:255',
+            'filiale_id' => 'nullable|integer|exists:filiales,id',
+            'type_contrat' => 'nullable|in:CDI,CDD,Stagiaire,Autre',
+            'statut' => 'nullable|in:actif,inactif,suspendu,sorti',
+            'statut_rh' => 'nullable|string|max:255',
+            'type_office' => 'nullable|in:Back Office,Front Office',
+            'n_plus_1_id' => 'nullable|exists:profiles,id',
+            'date_entree' => 'nullable|date',
+            'motif_arrivee' => 'nullable|string|max:255',
+        ] + $this->rhFieldRules();
+
+        $rules += $this->reglesPiecesDossier();
+
+        if ($peutSensibles) {
+            $rules += $this->remunerationRules();
+            $rules['remuneration_piece'] = 'nullable|file|mimes:pdf,jpg,jpeg,png|max:5120';
         }
+
+        $ayants = $request->input('ayants_droit');
+        if (is_array($ayants)) {
+            foreach ($ayants as $index => $ligne) {
+                if (is_array($ligne) && ($ligne['date_naissance'] ?? null) === '') {
+                    $ayants[$index]['date_naissance'] = null;
+                }
+            }
+            $request->merge(['ayants_droit' => $ayants]);
+        }
+
+        if (in_array($request->input('type_contrat'), ['CDD', 'Stagiaire'], true)) {
+            $rules['date_fin_contrat'] = 'required|date';
+        }
+
+        if ($erreurEnvoi = $this->erreurEnvoiPiece($request)) {
+            return back()->withErrors($erreurEnvoi)->withInput();
+        }
+
+        $validated = $request->validate($rules, $this->messagesPiecesDossier());
 
         // Générer automatiquement le matricule
         $validated['matricule'] = Profil::generateMatricule();
@@ -296,13 +340,23 @@ class ProfilController extends Controller
 
         $data = array_merge($data, $this->rhPayload($validated));
 
+        if (filled($data['statut_professionnel'] ?? null)) {
+            $data['statut'] = $data['statut_professionnel'] === 'sorti' ? 'inactif' : 'actif';
+        } elseif (($data['statut'] ?? null) === 'suspendu') {
+            $data['statut_professionnel'] = 'suspendu';
+            $data['statut'] = 'actif';
+        } elseif (($data['statut'] ?? null) === 'sorti') {
+            $data['statut_professionnel'] = 'sorti';
+            $data['statut'] = 'inactif';
+        }
+
         $provisioner = app(ProfilUserProvisioningService::class);
         $mouvementService = app(ProfilMouvementService::class);
         $pointageService = app(ProfilPointageService::class);
 
         $hadEmail = trim((string) ($data['email'] ?? '')) !== '';
 
-        [$profil, $createdUser] = DB::transaction(function () use ($data, $provisioner, $mouvementService, $user) {
+        [$profil, $createdUser] = DB::transaction(function () use ($data, $provisioner, $mouvementService, $user, $validated, $peutSensibles, $request) {
             $profil = Profil::create($data);
             $profil->refresh();
 
@@ -311,13 +365,19 @@ class ProfilController extends Controller
                 $profil->save();
             }
 
+            $this->stockerPiecesDossier($profil, $request);
+
             $created = $provisioner->provisionUserForProfil($profil);
             $mouvementService->enregistrerArrivee(
                 $profil,
                 $profil->date_entree ?? $profil->created_at,
-                'Enrôlement staff',
+                filled($validated['motif_arrivee'] ?? null) ? $validated['motif_arrivee'] : 'Enrôlement staff',
                 $user,
             );
+
+            if ($peutSensibles) {
+                $this->enregistrerRemunerationInitiale($profil, $validated, $user, $request->file('remuneration_piece'));
+            }
 
             return [$profil, $created];
         });
@@ -355,7 +415,10 @@ class ProfilController extends Controller
         }
 
         $profil->load([
+            'documentsAnnexes',
             'nPlus1:id,nom,prenom,matricule',
+            'filiale:id,nom',
+            'responsableFonctionnel:id,nom,prenom,matricule',
             'nPlus2:id,nom,prenom,matricule',
             'subordonnes:id,nom,prenom,matricule',
             'mouvements' => fn ($q) => $q
@@ -370,6 +433,14 @@ class ProfilController extends Controller
         // Préparer les données avec les relations en snake_case pour le frontend
         $profilData = $profil->toArray();
         $profilData['n_plus_1'] = $profil->nPlus1 ? $profil->nPlus1->only(['id', 'nom', 'prenom', 'matricule']) : null;
+        $profilData['responsable_fonctionnel'] = $profil->responsableFonctionnel
+            ? $profil->responsableFonctionnel->only(['id', 'nom', 'prenom', 'matricule'])
+            : null;
+        $profilData['piece_identite_depose_le'] = $this->dateDepotPiece($profil->piece_identite_chemin);
+        $profilData['document_contrat_depose_le'] = $this->dateDepotPiece($profil->document_contrat_chemin);
+        $profilData['photo_identite'] = filled($profil->photo_identite_chemin);
+        $profilData['cv_depose_le'] = $this->dateDepotPiece($profil->cv_chemin);
+        unset($profilData['piece_identite_chemin'], $profilData['document_contrat_chemin'], $profilData['photo_identite_chemin'], $profilData['cv_chemin']);
         $profilData['n_plus_2'] = $profil->nPlus2 ? $profil->nPlus2->only(['id', 'nom', 'prenom', 'matricule']) : null;
         $profilData['subordonnes'] = $profil->subordonnes->map(function ($sub) {
             return $sub->only(['id', 'nom', 'prenom', 'matricule']);
@@ -398,8 +469,76 @@ class ProfilController extends Controller
             ];
         })->values();
 
+        $profilData['formations'] = $profil->formations()
+            ->orderByDesc('id')
+            ->get()
+            ->map(fn (ProfilFormation $ligne) => [
+                'id' => $ligne->id,
+                'type' => $ligne->type,
+                'type_label' => $ligne->typeLabel(),
+                'intitule' => $ligne->intitule,
+                'organisme' => $ligne->organisme,
+                'annee' => $ligne->annee,
+                'piece_nom' => $ligne->piece_nom,
+            ])
+            ->values();
+
+        $profilData['remunerations'] = [];
+        $profilData['evaluations'] = [];
+
+        if (StaffDossierEtapes::autorise($user, StaffDossierEtapes::REMUNERATION)) {
+            $profilData['remunerations'] = $profil->remunerations()
+                ->orderBy('date_effet')
+                ->get()
+                ->map(fn (ProfilRemuneration $ligne) => [
+                    'id' => $ligne->id,
+                    'date_effet' => $ligne->date_effet?->format('Y-m-d'),
+                    'date_decision' => $ligne->date_decision?->format('Y-m-d'),
+                    'ancien_brut' => $ligne->ancien_brut,
+                    'nouveau_brut' => $ligne->nouveau_brut,
+                    'ancien_net' => $ligne->ancien_net,
+                    'nouveau_net' => $ligne->nouveau_net,
+                    'motif' => $ligne->motif,
+                    'motif_label' => $ligne->motifLabel(),
+                    'commentaire' => $ligne->commentaire,
+                    'piece_nom' => $ligne->piece_nom,
+                ])
+                ->values();
+        }
+
+        if (StaffDossierEtapes::autorise($user, StaffDossierEtapes::EVALUATION)) {
+            $profilData['evaluations'] = $profil->evaluations()
+                ->orderByDesc('annee')
+                ->get()
+                ->map(fn (ProfilEvaluation $ligne) => [
+                    'id' => $ligne->id,
+                    'annee' => $ligne->annee,
+                    'statut_evaluation' => $ligne->statut_evaluation,
+                    'note_finale' => $ligne->note_finale,
+                    'positionnement' => $ligne->positionnement,
+                    'position_9box_precedente' => $ligne->position_9box_precedente,
+                    'position_9box_actuelle' => $ligne->position_9box_actuelle,
+                    'parcours_annee' => $ligne->parcours_annee,
+                    'mdv_precedent' => $ligne->mdv_precedent,
+                    'mdv_actuel' => $ligne->mdv_actuel,
+                    'risque_depart' => $ligne->risque_depart,
+                    'risque_label' => $ligne->risqueLabel(),
+                    'prochain_poste' => $ligne->prochain_poste,
+                    'readiness' => $ligne->readiness,
+                    'forces' => $ligne->forces,
+                    'gaps' => $ligne->gaps,
+                    'adn_cofina' => $ligne->adn_cofina,
+                    'competences_techniques' => $ligne->competences_techniques,
+                    'engagement' => $ligne->engagement,
+                    'commentaire' => $ligne->commentaire,
+                ])
+                ->values();
+        }
+
         return Inertia::render('profils/Show', [
             'profil' => $profilData,
+            'etapes' => StaffDossierEtapes::pour($user),
+            'peutGerer' => $user->isAdmin() || $user->isRh() || $user->isResponsableRh(),
         ]);
     }
 
@@ -446,20 +585,21 @@ class ProfilController extends Controller
         $profilsQuery = $this->applyFilialeFilter($profilsQuery, $user);
         $profils = $profilsQuery->orderBy('nom')
             ->get(['id', 'nom', 'prenom', 'matricule']);
-        $departements = Departement::where('actif', true)
-            ->with('responsable:id,nom,prenom,matricule')
-            ->orderBy('nom')
-            ->get(['id', 'nom', 'responsable_departement_id']);
+        $departements = $this->departementsActifs();
         $agencesQuery = $this->filterAgencesByFiliale($user);
-        $agences = $agencesQuery->orderBy('nom')->get(['id', 'nom', 'filiale_id']);
+        $agences = $agencesQuery->orderBy('nom')->get(['id', 'nom', 'filiale_id', 'departement_id']);
         $filiales = Filiale::where('actif', true)->orderBy('nom')->get(['id', 'nom']);
+
+        $profil->load('documentsAnnexes');
 
         return Inertia::render('profils/Edit', [
             'profil' => $profil,
             'profils' => $profils,
             'departements' => $departements,
             'agences' => $agences,
+            'directions' => $this->directionsConnues(),
             'filiales' => $filiales,
+            'fonctions' => $this->fonctionOptions($profil->fonction),
         ]);
     }
 
@@ -479,11 +619,21 @@ class ProfilController extends Controller
             ->whereRaw('LOWER(TRIM(email)) = ?', [strtolower(trim((string) $request->input('email', $profil->email ?? '')))])
             ->value('id');
 
-        $validated = $request->validate([
+        $ayants = $request->input('ayants_droit');
+        if (is_array($ayants)) {
+            foreach ($ayants as $index => $ligne) {
+                if (is_array($ligne) && ($ligne['date_naissance'] ?? null) === '') {
+                    $ayants[$index]['date_naissance'] = null;
+                }
+            }
+            $request->merge(['ayants_droit' => $ayants]);
+        }
+
+        $rules = [
             'nom' => 'sometimes|required|string|max:255',
             'prenom' => 'sometimes|required|string|max:255',
             'matricule' => 'sometimes|required|string|max:50|unique:profiles,matricule,'.$profil->id,
-            'fonction' => 'nullable|string',
+            'fonction' => ['nullable', 'string', 'max:255'],
             'departement' => 'nullable|string',
             'email' => [
                 'nullable',
@@ -495,6 +645,7 @@ class ProfilController extends Controller
             'site' => 'nullable|string|max:100',
             'numero_compte' => 'nullable|string|max:255',
             'code_agence' => 'nullable|string|max:255',
+            'filiale_id' => 'nullable|integer|exists:filiales,id',
             'type_contrat' => 'nullable|in:CDI,CDD,Stagiaire,Autre',
             'statut' => 'nullable|in:actif,inactif',
             'statut_rh' => 'nullable|string|max:255',
@@ -507,7 +658,17 @@ class ProfilController extends Controller
             'signature' => 'nullable|string',
             'replace_signature' => 'nullable|boolean',
             'signature_file' => 'nullable|image|max:2048',
-        ]);
+        ] + $this->reglesPiecesDossier();
+
+        if (in_array($request->input('type_contrat'), ['CDD', 'Stagiaire'], true)) {
+            $rules['date_fin_contrat'] = 'required|date';
+        }
+
+        if ($erreurEnvoi = $this->erreurEnvoiPiece($request)) {
+            return back()->withErrors($erreurEnvoi)->withInput();
+        }
+
+        $validated = $request->validate($rules, $this->messagesPiecesDossier());
 
         // Calculer automatiquement N+2 : le N+1 du N+1
         $nPlus2Id = null;
@@ -530,7 +691,13 @@ class ProfilController extends Controller
 
         $signaturePayload = $validated['signature'] ?? null;
         $replaceSignature = (bool) ($validated['replace_signature'] ?? false);
-        unset($validated['signature'], $validated['replace_signature'], $validated['signature_file']);
+        unset($validated['signature'], $validated['replace_signature'], $validated['signature_file'], $validated['piece_identite'], $validated['document_contrat'], $validated['photo_identite']);
+
+        $validated = array_merge($validated, $this->rhPayload($validated));
+
+        if (filled($validated['statut_professionnel'] ?? null)) {
+            $validated['statut'] = $validated['statut_professionnel'] === 'sorti' ? 'inactif' : 'actif';
+        }
 
         // Vérifier si le N+1 a changé
         $nPlus1Changed = isset($validated['n_plus_1_id']) && $profil->n_plus_1_id != $validated['n_plus_1_id'];
@@ -541,6 +708,7 @@ class ProfilController extends Controller
 
         $profil->update($validated);
         $profil->refresh();
+        $this->stockerPiecesDossier($profil, $request);
 
         $signatureService = app(ProfilSignatureService::class);
         if ($request->hasFile('signature_file')) {
@@ -569,7 +737,7 @@ class ProfilController extends Controller
             }
         }
 
-        return redirect()->route('profils.index')
+        return redirect()->route('profils.show', $profil)
             ->with('success', 'Profil mis à jour avec succès !');
     }
 
@@ -589,6 +757,540 @@ class ProfilController extends Controller
 
         return redirect()->route('profils.index')
             ->with('success', 'Profil supprimé avec succès !');
+    }
+
+    /**
+     * @param  list<string>  $cles
+     */
+    private function viderChampsOptionnels(Request $request, array $cles): void
+    {
+        $vides = [];
+        foreach ($cles as $cle) {
+            if ($request->input($cle) === '') {
+                $vides[$cle] = null;
+            }
+        }
+
+        if ($vides !== []) {
+            $request->merge($vides);
+        }
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function remunerationRules(): array
+    {
+        return [
+            'remuneration_date_effet' => 'nullable|date|required_with:remuneration_nouveau_brut,remuneration_nouveau_net',
+            'remuneration_date_decision' => 'nullable|date',
+            'remuneration_nouveau_brut' => 'nullable|numeric|min:0|required_with:remuneration_nouveau_net',
+            'remuneration_nouveau_net' => 'nullable|numeric|min:0|required_with:remuneration_nouveau_brut',
+            'remuneration_motif' => 'nullable|in:embauche,augmentation,promotion,revision',
+            'remuneration_commentaire' => 'nullable|string|max:2000',
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $validated
+     */
+    private function enregistrerRemunerationInitiale(Profil $profil, array $validated, ?User $user, $piece = null): void
+    {
+        $brut = $validated['remuneration_nouveau_brut'] ?? null;
+        $net = $validated['remuneration_nouveau_net'] ?? null;
+
+        if ($brut === null || $net === null) {
+            return;
+        }
+
+        $chemin = null;
+        $nomPiece = null;
+        if ($piece) {
+            $chemin = $piece->store("profils/{$profil->id}/remuneration", 'local');
+            $nomPiece = $piece->getClientOriginalName();
+        }
+
+        ProfilRemuneration::create([
+            'profil_id' => $profil->id,
+            'date_effet' => $validated['remuneration_date_effet'] ?? $profil->date_embauche ?? $profil->date_entree,
+            'date_decision' => $validated['remuneration_date_decision'] ?? null,
+            'ancien_brut' => null,
+            'nouveau_brut' => $brut,
+            'ancien_net' => null,
+            'nouveau_net' => $net,
+            'motif' => $validated['remuneration_motif'] ?? ProfilRemuneration::MOTIF_EMBAUCHE,
+            'commentaire' => $validated['remuneration_commentaire'] ?? null,
+            'piece_nom' => $nomPiece,
+            'piece_chemin' => $chemin,
+            'created_by' => $user?->id,
+        ]);
+    }
+
+    public function definirNPlus1(Request $request, Profil $profil)
+    {
+        $user = Auth::user();
+
+        if (! $this->canAccessProfil($profil, $user)) {
+            abort(403, 'Vous n\'avez pas accès à ce profil.');
+        }
+
+        $validated = $request->validate([
+            'n_plus_1_id' => ['required', 'integer', 'exists:profiles,id', Rule::notIn([$profil->id])],
+        ], [
+            'n_plus_1_id.required' => 'Choisissez le N+1.',
+            'n_plus_1_id.not_in' => 'Un collaborateur ne peut pas être son propre N+1.',
+        ]);
+
+        $nPlus1 = Profil::query()->findOrFail($validated['n_plus_1_id']);
+        if (! $this->canAccessProfil($nPlus1, $user)) {
+            abort(403, 'Vous n\'avez pas accès au profil choisi comme N+1.');
+        }
+
+        $vus = [$profil->id => true];
+        for ($courant = $nPlus1; $courant !== null; $courant = $courant->n_plus_1_id ? Profil::query()->find($courant->n_plus_1_id) : null) {
+            if (isset($vus[$courant->id])) {
+                return back()->withErrors([
+                    'n_plus_1_id' => 'Ce choix créerait une boucle : '.$nPlus1->prenom.' '.$nPlus1->nom.' dépend déjà de '.$profil->prenom.' '.$profil->nom.'.',
+                ]);
+            }
+            $vus[$courant->id] = true;
+        }
+
+        if ((int) $profil->n_plus_1_id === $nPlus1->id) {
+            return back()->with('success', 'Ce N+1 est déjà enregistré.');
+        }
+
+        app(ProfilMouvementService::class)->definirNPlus1($profil, $nPlus1);
+
+        return back()->with('success', $nPlus1->prenom.' '.$nPlus1->nom.' est maintenant le N+1 de '.$profil->prenom.' '.$profil->nom.'.');
+    }
+
+    public function enregistrerRemuneration(Request $request, Profil $profil)
+    {
+        $user = Auth::user();
+
+        if (! $this->canAccessProfil($profil, $user) || ! StaffDossierEtapes::peutVoirRemuneration($user)) {
+            abort(403, 'Vous n\'avez pas accès à la rémunération de ce profil.');
+        }
+
+        $validated = $request->validate([
+            'date_effet' => 'required|date',
+            'date_decision' => 'nullable|date',
+            'nouveau_brut' => 'required|numeric|min:0',
+            'nouveau_net' => 'required|numeric|min:0',
+            'motif' => 'required|in:embauche,augmentation,promotion,revision',
+            'commentaire' => 'nullable|string|max:2000',
+            'piece' => 'nullable|file|mimes:pdf,jpg,jpeg,png|max:5120',
+        ], [
+            'date_effet.required' => 'La date d’effet est obligatoire.',
+            'nouveau_brut.required' => 'Le salaire brut est obligatoire.',
+            'nouveau_net.required' => 'Le salaire net est obligatoire.',
+            'motif.required' => 'Le motif est obligatoire.',
+            'piece.mimes' => 'La pièce justificative doit être un PDF ou une image JPG ou PNG.',
+            'piece.max' => 'La pièce justificative ne doit pas dépasser 5 Mo.',
+        ]);
+
+        $precedente = $profil->remunerations()
+            ->whereDate('date_effet', '<=', $validated['date_effet'])
+            ->orderByDesc('date_effet')
+            ->orderByDesc('id')
+            ->first();
+
+        $chemin = null;
+        $nomPiece = null;
+        $piece = $request->file('piece');
+        if ($piece) {
+            $chemin = $piece->store("profils/{$profil->id}/remuneration", 'local');
+            $nomPiece = $piece->getClientOriginalName();
+        }
+
+        ProfilRemuneration::create([
+            'profil_id' => $profil->id,
+            'date_effet' => $validated['date_effet'],
+            'date_decision' => $validated['date_decision'] ?? null,
+            'ancien_brut' => $precedente?->nouveau_brut,
+            'nouveau_brut' => $validated['nouveau_brut'],
+            'ancien_net' => $precedente?->nouveau_net,
+            'nouveau_net' => $validated['nouveau_net'],
+            'motif' => $validated['motif'],
+            'commentaire' => $validated['commentaire'] ?? null,
+            'piece_nom' => $nomPiece,
+            'piece_chemin' => $chemin,
+            'created_by' => $user?->id,
+        ]);
+
+        return back()->with('success', 'Rémunération enregistrée.');
+    }
+
+    public function enregistrerFormation(Request $request, Profil $profil)
+    {
+        $user = Auth::user();
+
+        if (! $this->canAccessProfil($profil, $user)) {
+            abort(403, 'Vous n\'avez pas accès à ce profil.');
+        }
+
+        $fichier = $request->file('piece');
+        if ($fichier && ! $fichier->isValid()) {
+            $tropVolumineux = in_array($fichier->getError(), [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true);
+
+            return back()->withErrors([
+                'piece' => $tropVolumineux
+                    ? 'La pièce dépasse la taille autorisée de 5 Mo.'
+                    : 'La pièce n’a pas pu être envoyée. Choisissez un PDF ou une image JPG ou PNG.',
+            ]);
+        }
+
+        $validated = $request->validate([
+            'type' => 'required|in:formation,certificat',
+            'intitule' => 'required|string|max:180',
+            'organisme' => 'nullable|string|max:180',
+            'annee' => 'nullable|integer|min:1950|max:2100',
+            'piece' => 'nullable|file|mimes:pdf,jpg,jpeg,png|max:5120',
+        ], [
+            'type.required' => 'Choisissez une formation ou un certificat.',
+            'intitule.required' => 'L’intitulé est obligatoire.',
+            'annee.integer' => 'L’année doit être un nombre.',
+            'annee.min' => 'L’année n’est pas valide.',
+            'annee.max' => 'L’année n’est pas valide.',
+            'piece.mimes' => 'La pièce doit être un PDF ou une image JPG ou PNG.',
+            'piece.max' => 'La pièce ne doit pas dépasser 5 Mo.',
+            'piece.uploaded' => 'La pièce n’a pas pu être envoyée. Le fichier doit faire moins de 5 Mo.',
+        ]);
+
+        $chemin = null;
+        $nomPiece = null;
+        if ($fichier) {
+            $chemin = $fichier->store("profils/{$profil->id}/formations", 'local');
+            $nomPiece = $fichier->getClientOriginalName();
+        }
+
+        $profil->formations()->create([
+            'type' => $validated['type'],
+            'intitule' => trim($validated['intitule']),
+            'organisme' => filled($validated['organisme'] ?? null) ? trim($validated['organisme']) : null,
+            'annee' => $validated['annee'] ?? null,
+            'piece_nom' => $nomPiece,
+            'piece_chemin' => $chemin,
+        ]);
+
+        return back()->with('success', 'Formation enregistrée.');
+    }
+
+    public function supprimerFormation(Profil $profil, ProfilFormation $formation)
+    {
+        $user = Auth::user();
+
+        if (! $this->canAccessProfil($profil, $user)) {
+            abort(403, 'Vous n\'avez pas accès à ce profil.');
+        }
+
+        if ($formation->profil_id !== $profil->id) {
+            abort(404);
+        }
+
+        $this->remplacerPiece($formation->piece_chemin);
+        $formation->delete();
+
+        return back()->with('success', 'Formation retirée.');
+    }
+
+    public function voirPieceFormation(Profil $profil, ProfilFormation $formation)
+    {
+        $user = Auth::user();
+
+        if (! $this->canAccessProfil($profil, $user)) {
+            abort(403, 'Vous n\'avez pas accès à ce profil.');
+        }
+
+        if ($formation->profil_id !== $profil->id || ! filled($formation->piece_chemin) || ! Storage::disk('local')->exists($formation->piece_chemin)) {
+            abort(404);
+        }
+
+        return Storage::disk('local')->response($formation->piece_chemin, $formation->piece_nom ?: basename($formation->piece_chemin));
+    }
+
+    public function enregistrerDocument(Request $request, Profil $profil)
+    {
+        $user = Auth::user();
+
+        if (! $this->canAccessProfil($profil, $user)) {
+            abort(403, 'Vous n\'avez pas accès à ce profil.');
+        }
+
+        $erreurEnvoi = $this->erreurEnvoiPiece($request);
+        if ($erreurEnvoi !== null) {
+            return back()->withErrors($erreurEnvoi);
+        }
+
+        $request->validate($this->reglesPiecesDossier(), $this->messagesPiecesDossier());
+
+        if (! $request->hasFile('piece_identite') && ! $request->hasFile('document_contrat') && ! $request->hasFile('photo_identite') && ! $request->hasFile('autre_document') && ! $request->hasFile('cv')) {
+            return back()->withErrors([
+                'piece_identite' => 'Choisissez une image ou un PDF.',
+            ]);
+        }
+
+        $this->stockerPiecesDossier($profil, $request);
+        $this->stockerDocumentAnnexe($profil, $request);
+
+        return back()->with('success', 'Document enregistré.');
+    }
+
+    public function voirDocument(Profil $profil, string $type)
+    {
+        $user = Auth::user();
+
+        if (! $this->canAccessProfil($profil, $user)) {
+            abort(403, 'Vous n\'avez pas accès à ce profil.');
+        }
+
+        $pieces = [
+            'piece-identite' => [$profil->piece_identite_chemin, $profil->piece_identite_nom],
+            'contrat' => [$profil->document_contrat_chemin, $profil->document_contrat_nom],
+            'photo' => [$profil->photo_identite_chemin, $profil->photo_identite_nom],
+            'cv' => [$profil->cv_chemin, $profil->cv_nom],
+        ];
+
+        if (! isset($pieces[$type])) {
+            abort(404);
+        }
+
+        [$chemin, $nom] = $pieces[$type];
+
+        if (! filled($chemin) || ! Storage::disk('local')->exists($chemin)) {
+            abort(404);
+        }
+
+        return Storage::disk('local')->response($chemin, $nom ?: basename($chemin));
+    }
+
+    public function voirDocumentAnnexe(Profil $profil, ProfilDocument $document)
+    {
+        $this->autoriserDocumentAnnexe($profil, $document);
+
+        if (! Storage::disk('local')->exists($document->chemin)) {
+            abort(404);
+        }
+
+        return Storage::disk('local')->response($document->chemin, $document->nom);
+    }
+
+    public function supprimerDocumentAnnexe(Profil $profil, ProfilDocument $document)
+    {
+        $this->autoriserDocumentAnnexe($profil, $document);
+
+        $this->remplacerPiece($document->chemin);
+        $document->delete();
+
+        return back()->with('success', 'Document retiré.');
+    }
+
+    public function definirCv(Profil $profil, ProfilDocument $document)
+    {
+        $this->autoriserDocumentAnnexe($profil, $document);
+
+        $deja = (int) $profil->cv_document_id === (int) $document->id;
+        $profil->update([
+            'cv_document_id' => $deja ? null : $document->id,
+        ]);
+
+        return back()->with('success', $deja
+            ? 'Ce document n’est plus utilisé comme CV. Le fichier reste dans le dossier.'
+            : 'Ce document est utilisé comme CV.');
+    }
+
+    private function autoriserDocumentAnnexe(Profil $profil, ProfilDocument $document): void
+    {
+        $user = Auth::user();
+
+        if (! $this->canAccessProfil($profil, $user)) {
+            abort(403, 'Vous n\'avez pas accès à ce document.');
+        }
+
+        if ($document->profil_id !== $profil->id) {
+            abort(404);
+        }
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function reglesPiecesDossier(): array
+    {
+        return [
+            'piece_identite' => 'nullable|file|mimes:pdf,jpg,jpeg,png|max:5120',
+            'document_contrat' => 'nullable|file|mimes:pdf,jpg,jpeg,png|max:5120',
+            'photo_identite' => 'nullable|image|mimes:jpg,jpeg,png|max:5120',
+            'autre_document' => 'nullable|file|mimes:pdf,jpg,jpeg,png|max:5120',
+            'autre_libelle' => 'nullable|string|max:120',
+            'cv' => 'nullable|file|mimes:pdf,jpg,jpeg,png|max:5120',
+        ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function messagesPiecesDossier(): array
+    {
+        return [
+            'piece_identite.mimes' => 'La pièce d’identité doit être un PDF ou une image JPG ou PNG.',
+            'piece_identite.max' => 'La pièce d’identité ne doit pas dépasser 5 Mo.',
+            'piece_identite.uploaded' => 'La pièce d’identité n’a pas pu être envoyée. Le fichier doit faire moins de 5 Mo.',
+            'document_contrat.mimes' => 'Le contrat doit être un PDF ou une image JPG ou PNG.',
+            'document_contrat.max' => 'Le contrat ne doit pas dépasser 5 Mo.',
+            'document_contrat.uploaded' => 'Le contrat n’a pas pu être envoyé. Le fichier doit faire moins de 5 Mo.',
+            'photo_identite.image' => 'La photo d’identité doit être une image JPG ou PNG.',
+            'photo_identite.mimes' => 'La photo d’identité doit être une image JPG ou PNG.',
+            'photo_identite.max' => 'La photo d’identité ne doit pas dépasser 5 Mo.',
+            'photo_identite.uploaded' => 'La photo d’identité n’a pas pu être envoyée. Le fichier doit faire moins de 5 Mo.',
+            'autre_document.mimes' => 'Le document doit être un PDF ou une image JPG ou PNG.',
+            'autre_document.max' => 'Le document ne doit pas dépasser 5 Mo.',
+            'autre_document.uploaded' => 'Le document n’a pas pu être envoyé. Le fichier doit faire moins de 5 Mo.',
+            'autre_libelle.max' => 'L’intitulé ne doit pas dépasser 120 caractères.',
+            'cv.mimes' => 'Le CV doit être un PDF ou une image JPG ou PNG.',
+            'cv.max' => 'Le CV ne doit pas dépasser 5 Mo.',
+            'cv.uploaded' => 'Le CV n’a pas pu être envoyé. Le fichier doit faire moins de 5 Mo.',
+        ];
+    }
+
+    /**
+     * @return array<string, string>|null
+     */
+    private function erreurEnvoiPiece(Request $request): ?array
+    {
+        foreach (['piece_identite' => 'La pièce d’identité', 'document_contrat' => 'Le contrat', 'photo_identite' => 'La photo d’identité', 'autre_document' => 'Le document', 'cv' => 'Le CV'] as $champ => $libelle) {
+            $fichier = $request->file($champ);
+            if (! $fichier || $fichier->isValid()) {
+                continue;
+            }
+
+            $tropVolumineux = in_array($fichier->getError(), [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true);
+
+            $format = $champ === 'photo_identite'
+                ? 'Choisissez une image JPG ou PNG.'
+                : 'Choisissez un PDF ou une image JPG ou PNG.';
+
+            return [
+                $champ => $tropVolumineux
+                    ? $libelle.' dépasse la taille autorisée de 5 Mo.'
+                    : $libelle.' n’a pas pu être envoyé. '.$format,
+            ];
+        }
+
+        return null;
+    }
+
+    private function stockerPiecesDossier(Profil $profil, Request $request): void
+    {
+        $maj = [];
+
+        if ($request->hasFile('piece_identite')) {
+            $this->remplacerPiece($profil->piece_identite_chemin);
+            $fichier = $request->file('piece_identite');
+            $maj['piece_identite_chemin'] = $fichier->store("profils/{$profil->id}", 'local');
+            $maj['piece_identite_nom'] = $fichier->getClientOriginalName();
+        }
+
+        if ($request->hasFile('photo_identite')) {
+            $this->remplacerPiece($profil->photo_identite_chemin);
+            $fichier = $request->file('photo_identite');
+            $maj['photo_identite_chemin'] = $fichier->store("profils/{$profil->id}", 'local');
+            $maj['photo_identite_nom'] = $fichier->getClientOriginalName();
+        }
+
+        if ($request->hasFile('document_contrat')) {
+            $this->remplacerPiece($profil->document_contrat_chemin);
+            $fichier = $request->file('document_contrat');
+            $maj['document_contrat_chemin'] = $fichier->store("profils/{$profil->id}", 'local');
+            $maj['document_contrat_nom'] = $fichier->getClientOriginalName();
+        }
+
+        if ($request->hasFile('cv')) {
+            $this->remplacerPiece($profil->cv_chemin);
+            $fichier = $request->file('cv');
+            $maj['cv_chemin'] = $fichier->store("profils/{$profil->id}", 'local');
+            $maj['cv_nom'] = $fichier->getClientOriginalName();
+            $maj['cv_document_id'] = null;
+        }
+
+        if ($maj !== []) {
+            $profil->update($maj);
+        }
+    }
+
+    private function stockerDocumentAnnexe(Profil $profil, Request $request): void
+    {
+        if (! $request->hasFile('autre_document')) {
+            return;
+        }
+
+        $fichier = $request->file('autre_document');
+        $nom = $fichier->getClientOriginalName();
+        $libelle = trim((string) $request->input('autre_libelle', ''));
+
+        $annexe = $profil->documentsAnnexes()->create([
+            'libelle' => $libelle !== '' ? $libelle : $nom,
+            'nom' => $nom,
+            'chemin' => $fichier->store("profils/{$profil->id}/annexes", 'local'),
+        ]);
+
+        if ($this->estUnCv($annexe->libelle) || $this->estUnCv($annexe->nom)) {
+            $profil->update(['cv_document_id' => $annexe->id]);
+        }
+    }
+
+    private function estUnCv(string $nom): bool
+    {
+        return (bool) preg_match('/\bcv\b|curriculum\s+vitae|\bc\.v\./i', $nom);
+    }
+
+    private function dateDepotPiece(?string $chemin): ?string
+    {
+        if (! filled($chemin) || ! Storage::disk('local')->exists($chemin)) {
+            return null;
+        }
+
+        return \Carbon\Carbon::createFromTimestamp(Storage::disk('local')->lastModified($chemin))->format('Y-m-d');
+    }
+
+    private function remplacerPiece(?string $chemin): void
+    {
+        if (filled($chemin)) {
+            Storage::disk('local')->delete($chemin);
+        }
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>|null  $lignes
+     * @return list<array<string, mixed>>|null
+     */
+    private function nettoyerPersonnes(?array $lignes, bool $avecNaissance): ?array
+    {
+        if ($lignes === null) {
+            return null;
+        }
+
+        $propres = [];
+        foreach ($lignes as $ligne) {
+            if (! is_array($ligne)) {
+                continue;
+            }
+            $nom = trim((string) ($ligne['nom'] ?? ''));
+            if ($nom === '') {
+                continue;
+            }
+            $entree = [
+                'nom' => $nom,
+                'lien' => trim((string) ($ligne['lien'] ?? '')) ?: null,
+            ];
+            if ($avecNaissance) {
+                $entree['date_naissance'] = filled($ligne['date_naissance'] ?? null) ? $ligne['date_naissance'] : null;
+            }
+            $propres[] = $entree;
+        }
+
+        return $propres === [] ? null : $propres;
     }
 
     /**
@@ -617,6 +1319,36 @@ class ProfilController extends Controller
             'grade' => 'nullable|string|max:100',
             'h' => 'nullable|string|max:50',
             'numero_carte_assurance' => 'nullable|string|max:64',
+            'lieu_naissance' => 'nullable|string|max:255',
+            'email_personnel' => 'nullable|email|max:255',
+            'telephone_professionnel' => ['nullable', 'string', 'max:64', 'regex:/^[0-9+\\s\\/.()-]{6,64}$/'],
+            'adresse' => 'nullable|string|max:1000',
+            'ayants_droit' => 'nullable|array|max:15',
+            'ayants_droit.*.nom' => 'nullable|string|max:255',
+            'ayants_droit.*.lien' => 'nullable|string|max:100',
+            'ayants_droit.*.date_naissance' => 'nullable|date',
+            'adhesion_assurance' => 'nullable|boolean',
+            'assureur' => 'nullable|string|max:255',
+            'taux_couverture' => 'nullable|string|max:20',
+            'beneficiaires_assurance' => 'nullable|array|max:15',
+            'beneficiaires_assurance.*.nom' => 'nullable|string|max:255',
+            'beneficiaires_assurance.*.lien' => 'nullable|string|max:100',
+            'direction' => 'nullable|string|max:255',
+            'code_poste' => 'nullable|string|max:64',
+            'famille_metier' => 'nullable|string|max:255',
+            'niveau' => 'nullable|string|max:100',
+            'equipe' => 'nullable|string|max:255',
+            'responsable_fonctionnel_id' => 'nullable|exists:profiles,id',
+            'niveau_hierarchique' => 'nullable|string|max:100',
+            'nombre_supervises' => 'nullable|integer|min:0|max:500',
+            'statut_professionnel' => 'nullable|in:actif,suspendu,sorti',
+            'date_debut_essai' => 'nullable|date',
+            'date_fin_essai' => 'nullable|date',
+            'validation_essai' => 'nullable|in:en_cours,valide,non_valide',
+            'pays' => 'nullable|string|max:100',
+            'ville' => 'nullable|string|max:100',
+            'mode_travail' => 'nullable|in:presentiel,hybride,teletravail',
+            'date_derniere_affectation' => 'nullable|date',
         ];
     }
 
@@ -628,9 +1360,22 @@ class ProfilController extends Controller
     {
         $payload = [];
         foreach (array_keys($this->rhFieldRules()) as $key) {
+            if (str_contains($key, '.') || str_contains($key, '*')) {
+                continue;
+            }
             if (array_key_exists($key, $validated)) {
                 $payload[$key] = $validated[$key];
             }
+        }
+
+        if (($payload['situation_matrimoniale'] ?? null) === 'Célibataire') {
+            $payload['nombre_enfants'] = null;
+            $payload['ayants_droit'] = null;
+        } elseif (array_key_exists('ayants_droit', $payload)) {
+            $payload['ayants_droit'] = $this->nettoyerPersonnes($payload['ayants_droit'], true);
+        }
+        if (array_key_exists('beneficiaires_assurance', $payload)) {
+            $payload['beneficiaires_assurance'] = $this->nettoyerPersonnes($payload['beneficiaires_assurance'], false);
         }
 
         return $payload;
@@ -642,6 +1387,11 @@ class ProfilController extends Controller
     public function showImport()
     {
         return Inertia::render('profils/Import');
+    }
+
+    public function modeleImport(): BinaryFileResponse
+    {
+        return Excel::download(new ProfilsModeleExport, 'modele_import_profils.xlsx');
     }
 
     /**
@@ -762,9 +1512,56 @@ class ProfilController extends Controller
      */
     public function export(Request $request)
     {
+        $query = $this->filteredProfilsQuery($request);
+
+        $fileName = 'profils_'.date('Y-m-d_His').'.xlsx';
+
+        return Excel::download(new ProfilsExport($query), $fileName);
+    }
+
+    /**
+     * Extrait les colonnes utiles à la revue des accès.
+     */
+    public function exportRevueAcces(Request $request)
+    {
+        $query = $this->filteredProfilsQuery($request);
+
+        $fileName = 'revue_acces_'.date('Y-m-d_His').'.xlsx';
+
+        return Excel::download(new RevueAccesExport($query), $fileName);
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function fonctionOptions(?string $include = null): array
+    {
+        $options = Profil::query()
+            ->whereNotNull('fonction')
+            ->where('fonction', '!=', '')
+            ->distinct()
+            ->orderBy('fonction')
+            ->pluck('fonction')
+            ->map(fn ($fonction) => trim((string) $fonction))
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
+
+        $include = trim((string) $include);
+        if ($include !== '' && ! in_array($include, $options, true)) {
+            $options[] = $include;
+            natcasesort($options);
+            $options = array_values($options);
+        }
+
+        return $options;
+    }
+
+    private function filteredProfilsQuery(Request $request)
+    {
         $user = Auth::user();
 
-        // Construire la requête de base (même logique que index)
         $query = Profil::query();
 
         if ($user) {
@@ -773,7 +1570,6 @@ class ProfilController extends Controller
             $query->whereRaw('0 = 1');
         }
 
-        // Appliquer les mêmes filtres que dans index
         if ($request->has('statut') && $request->statut !== '') {
             $query->where('statut', $request->statut);
         }
@@ -800,21 +1596,56 @@ class ProfilController extends Controller
             $query->where('type_contrat', $request->type_contrat);
         }
 
-        if ($request->has('search') && $request->search) {
-            $search = $request->search;
-            $query->where(function ($q) use ($search) {
-                $q->where('nom', 'like', "%{$search}%")
-                    ->orWhere('prenom', 'like', "%{$search}%")
-                    ->orWhere('matricule', 'like', "%{$search}%")
-                    ->orWhere('email', 'like', "%{$search}%");
-            });
+        if ($user && $request->filled('entite')) {
+            TableauBordRh::appliquerEntite($query, (string) $request->entite, $user);
         }
 
-        // Trier par nom puis prénom
-        $query->orderBy('nom')->orderBy('prenom');
+        if ($request->filled('alerte')) {
+            TableauBordRh::appliquerAlerte($query, (string) $request->alerte);
+        }
 
-        $fileName = 'profils_'.date('Y-m-d_His').'.xlsx';
+        if ($request->filled('categorie_rh') || $request->filled('sexe')) {
+            TableauBordRh::appliquerCategorieRh(
+                $query,
+                (string) $request->input('categorie_rh', ''),
+                $request->filled('sexe') ? (string) $request->sexe : null,
+            );
+        }
 
-        return Excel::download(new ProfilsExport($query), $fileName);
+        if ($request->filled('population_rh') || $request->filled('office')) {
+            TableauBordRh::appliquerFrontBack(
+                $query,
+                (string) $request->input('population_rh', ''),
+                $request->filled('office') ? (string) $request->office : null,
+            );
+        }
+
+        if ($request->filled('nationalite_rh')) {
+            TableauBordRh::appliquerNationaliteRh($query, (string) $request->nationalite_rh);
+        }
+
+        if ($request->filled('contrat_rh')) {
+            TableauBordRh::appliquerContratRh($query, (string) $request->contrat_rh);
+        }
+
+        if ($request->filled('search')) {
+            $this->appliquerRecherche($query, (string) $request->search);
+        }
+
+        return $query->orderBy('nom')->orderBy('prenom');
+    }
+
+    private function appliquerRecherche($query, string $search): void
+    {
+        $mots = preg_split('/\s+/u', trim($search), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+
+        foreach ($mots as $mot) {
+            $query->where(function ($q) use ($mot) {
+                $q->where('nom', 'like', "%{$mot}%")
+                    ->orWhere('prenom', 'like', "%{$mot}%")
+                    ->orWhere('matricule', 'like', "%{$mot}%")
+                    ->orWhere('email', 'like', "%{$mot}%");
+            });
+        }
     }
 }

@@ -104,13 +104,13 @@ const submit = (action: 'approuver' | 'rejeter') => {
     <AppLayout :breadcrumbs="breadcrumbs">
         <div class="flex flex-col gap-6 p-6">
             <div class="mb-6">
-                <h1 class="text-2xl font-bold bg-primary text-primary-foreground px-6 py-3 rounded-lg mb-3">ÉTAPE 3 : VALIDATION N+1</h1>
+                <h1 class="text-2xl font-bold bg-[hsl(0_100%_45%)] text-white px-6 py-3 rounded-lg mb-3">ÉTAPE 3 : VALIDATION N+1</h1>
                 <p class="text-muted-foreground mt-1">Valider ou rejeter la demande d'habilitation en tant que N+1 du bénéficiaire</p>
             </div>
 
             <!-- Informations de la demande -->
             <div class="rounded-lg border border-sidebar-border bg-card p-6 space-y-4">
-                <h3 class="text-lg font-semibold bg-primary text-primary-foreground px-4 py-2 -mx-6 -mt-6 mb-4 rounded-t-lg">Résumé de la demande</h3>
+                <h3 class="text-lg font-semibold bg-[hsl(0_100%_45%)] text-white px-4 py-2 -mx-6 -mt-6 mb-4 rounded-t-lg">Résumé de la demande</h3>
                 
                 <div class="grid gap-4 md:grid-cols-2">
                     <div class="space-y-2">
@@ -159,14 +159,14 @@ const submit = (action: 'approuver' | 'rejeter') => {
                 <form @submit.prevent class="space-y-6">
                     <!-- Actions disponibles -->
                     <div class="space-y-4">
-                        <h2 class="text-lg font-semibold bg-primary text-primary-foreground px-4 py-2 rounded-md">Actions disponibles</h2>
+                        <h2 class="text-lg font-semibold bg-[hsl(0_100%_45%)] text-white px-4 py-2 rounded-md">Actions disponibles</h2>
                         <p class="text-sm text-muted-foreground">Étape 3 : Validation N+1</p>
                         <InputError :message="form.errors.action" />
                     </div>
 
                     <!-- Commentaire -->
                     <div class="space-y-4">
-                        <h2 class="text-lg font-semibold bg-primary text-primary-foreground px-4 py-2 rounded-md">Commentaire</h2>
+                        <h2 class="text-lg font-semibold bg-[hsl(0_100%_45%)] text-white px-4 py-2 rounded-md">Commentaire</h2>
                         
                         <div class="grid gap-2">
                             <Label for="comment_n1">
@@ -187,7 +187,7 @@ const submit = (action: 'approuver' | 'rejeter') => {
 
                     <!-- Signature -->
                     <div class="space-y-4">
-                        <h2 class="text-lg font-semibold bg-primary text-primary-foreground px-4 py-2 rounded-md">
+                        <h2 class="text-lg font-semibold bg-[hsl(0_100%_45%)] text-white px-4 py-2 rounded-md">
                             Signature <span class="text-sm font-normal opacity-90">(obligatoire)</span>
                         </h2>
                         <ProfilSignatureSelector

@@ -2,11 +2,11 @@
 import { Head, Link, router } from '@inertiajs/vue3';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { type BreadcrumbItem } from '@/types';
-import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import DataTable, { type Column } from '@/components/DataTable.vue';
+import { getInitials } from '@/composables/useInitials';
 import { computed, ref } from 'vue';
-import { ArrowLeftRight, Download, Filter, UserMinus, UserPlus } from 'lucide-vue-next';
+import { ArrowLeftRight, Download, Filter, Upload, UserMinus, UserPlus } from 'lucide-vue-next';
 
 interface MouvementRow {
     id: number;
@@ -120,13 +120,42 @@ const handleItemsPerPageChange = (items: number) => {
 
 const typeBadge = (type: string) => {
     if (type === 'arrivee') {
-        return 'bg-green-100 text-green-800';
+        return 'bg-[#ECFDF5] text-[#047857]';
     }
     if (type === 'depart') {
-        return 'bg-red-100 text-red-800';
+        return 'bg-[#FEF2F2] text-[#B91C1C]';
     }
-    return 'bg-blue-100 text-blue-800';
+    return 'bg-[#EFF6FF] text-[#1D4ED8]';
 };
+
+const teinte = (nom: string) => {
+    const teintes = [
+        'bg-[#EFF6FF] text-[#1D4ED8]',
+        'bg-[#F5F3FF] text-[#6D28D9]',
+        'bg-[#ECFDF5] text-[#047857]',
+        'bg-[#FFF7ED] text-[#C2410C]',
+        'bg-[#FDF2F8] text-[#BE185D]',
+    ];
+    const somme = [...nom].reduce((total, lettre) => total + lettre.charCodeAt(0), 0);
+    return teintes[somme % teintes.length];
+};
+
+const transition = (avant: string | null, apres: string | null) => {
+    const depart = avant?.trim() || '';
+    const arrivee = apres?.trim() || '';
+    if (!depart && !arrivee) {
+        return '';
+    }
+    if (!depart || depart === arrivee) {
+        return arrivee || depart;
+    }
+    if (!arrivee) {
+        return depart;
+    }
+    return `${depart} → ${arrivee}`;
+};
+
+const champClass = 'flex h-10 w-full rounded-lg border border-[#E6EAF2] bg-[#F8FAFC] px-3 text-sm text-[#0F172A] outline-none transition-colors focus:border-[#93C5FD] focus:bg-white focus:ring-2 focus:ring-[#2563EB]/15';
 
 const formatDate = (value: string | null) => {
     if (!value) {
@@ -137,20 +166,19 @@ const formatDate = (value: string | null) => {
 };
 
 const columns: Column[] = [
-    { key: 'date_effet', title: 'DATE' },
-    { key: 'collaborateur', title: 'COLLABORATEUR' },
-    { key: 'type_label', title: 'MOUVEMENT' },
-    { key: 'detail', title: 'DÉTAIL' },
-    { key: 'motif', title: 'MOTIF' },
+    { key: 'date_effet', title: 'Date' },
+    { key: 'collaborateur', title: 'Collaborateur' },
+    { key: 'type_label', title: 'Mouvement' },
+    { key: 'detail', title: 'Détail' },
+    { key: 'motif', title: 'Motif' },
 ];
 
 const tableData = computed(() =>
     (props.mouvements.data || []).map((item) => ({
         ...item,
         collaborateur: item.profil ? `${item.profil.prenom} ${item.profil.nom}` : '—',
-        detail: item.fonction_avant || item.fonction_apres
-            ? `${item.fonction_avant || '—'} → ${item.fonction_apres || '—'}`
-            : '—',
+        detail: transition(item.fonction_avant, item.fonction_apres) || '—',
+        departement: transition(item.departement_avant, item.departement_apres),
     })),
 );
 </script>
@@ -159,81 +187,81 @@ const tableData = computed(() =>
     <Head title="Mouvements RH" />
 
     <AppLayout :breadcrumbs="breadcrumbs">
-        <div class="flex flex-col gap-6 p-4 sm:p-6">
-            <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div class="flex min-h-[calc(100vh-4.5rem)] flex-col gap-5 bg-[#F4F6FB] px-4 py-6 sm:px-6">
+            <div class="flex flex-wrap items-end justify-between gap-3">
                 <div>
-                    <h1 class="text-2xl font-bold text-gray-900 sm:text-3xl">Arrivées, départs et changements de poste</h1>
-                    <p class="mt-1 text-sm text-gray-600">Historique des mouvements du personnel.</p>
+                    <h1 class="text-[1.75rem] font-bold tracking-tight text-[#0F172A]">Arrivées, départs et changements de poste</h1>
+                    <p class="mt-1 text-sm text-[#64748B]">Historique des mouvements du personnel.</p>
                 </div>
-                <div class="flex flex-col gap-2 sm:flex-row">
-                    <Link href="/profils/create">
-                        <Button class="w-full bg-green-600 hover:bg-green-700 sm:w-auto">
-                            <UserPlus class="mr-2 h-4 w-4" />
-                            Arrivée
-                        </Button>
-                    </Link>
-                    <Link href="/profils/mouvements/changement-poste">
-                        <Button class="w-full bg-blue-600 hover:bg-blue-700 sm:w-auto">
-                            <ArrowLeftRight class="mr-2 h-4 w-4" />
-                            Changement de poste
-                        </Button>
-                    </Link>
-                    <Link href="/profils/mouvements/depart">
-                        <Button class="w-full bg-red-600 hover:bg-red-700 sm:w-auto">
-                            <UserMinus class="mr-2 h-4 w-4" />
-                            Départ
-                        </Button>
-                    </Link>
-                </div>
+                <p class="rounded-full bg-white px-3.5 py-1.5 text-sm font-semibold text-[#0F172A] ring-1 ring-[#E6EAF2]">
+                    {{ totalItems }} mouvement{{ totalItems > 1 ? 's' : '' }}
+                </p>
+            </div>
+            <div class="flex flex-wrap gap-2">
+                <Link href="/profils/create" class="inline-flex h-10 items-center gap-2 rounded-lg bg-[#ECFDF5] px-3 text-sm font-semibold text-[#047857] ring-1 ring-[#A7F3D0] hover:bg-[#D1FAE5]">
+                    <UserPlus class="h-4 w-4" />
+                    Arrivée
+                </Link>
+                <Link href="/profils/mouvements/changement-poste" class="inline-flex h-10 items-center gap-2 rounded-lg bg-[#EFF6FF] px-3 text-sm font-semibold text-[#1D4ED8] ring-1 ring-[#BFDBFE] hover:bg-[#DBEAFE]">
+                    <ArrowLeftRight class="h-4 w-4" />
+                    Changement de poste
+                </Link>
+                <Link href="/profils/mouvements/depart" class="inline-flex h-10 items-center gap-2 rounded-lg bg-[#FEF2F2] px-3 text-sm font-semibold text-[#B91C1C] ring-1 ring-[#FECACA] hover:bg-[#FEE2E2]">
+                    <UserMinus class="h-4 w-4" />
+                    Départ
+                </Link>
+                <Link href="/profils/mouvements/import" class="inline-flex h-10 items-center gap-2 rounded-lg bg-white px-3 text-sm font-semibold text-[#0F172A] ring-1 ring-[#E6EAF2] hover:bg-[#F8FAFC]">
+                    <Upload class="h-4 w-4" />
+                    Importer
+                </Link>
             </div>
 
-            <div class="rounded-lg border border-gray-200 bg-white p-4 sm:p-6">
-                <div class="mb-4 flex items-center gap-2">
-                    <Filter class="h-5 w-5 text-gray-500" />
-                    <h2 class="text-base font-semibold text-gray-700">Filtres</h2>
+            <section class="rounded-2xl border border-[#E6EAF2] bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+                <div class="mb-3 flex items-center gap-2">
+                    <Filter class="h-4 w-4 text-[#94A3B8]" />
+                    <h2 class="text-sm font-semibold text-[#0F172A]">Filtres</h2>
                 </div>
                 <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
                     <div>
-                        <label class="mb-1.5 block text-sm font-medium text-gray-700">Type</label>
-                        <select v-model="filters.type" class="flex h-9 w-full rounded-md border border-gray-300 bg-white px-3 text-sm">
+                        <label class="mb-1.5 block text-[13px] font-medium text-[#475569]">Type</label>
+                        <select v-model="filters.type" :class="champClass">
                             <option value="">Tous</option>
                             <option v-for="type in types" :key="type.value" :value="type.value">{{ type.label }}</option>
                         </select>
                     </div>
                     <div>
-                        <label class="mb-1.5 block text-sm font-medium text-gray-700">Du</label>
-                        <Input v-model="filters.date_debut" type="date" class="border-gray-300" />
+                        <label class="mb-1.5 block text-[13px] font-medium text-[#475569]">Du</label>
+                        <Input v-model="filters.date_debut" type="date" class="h-10 rounded-lg border-[#E6EAF2] bg-[#F8FAFC] shadow-none focus-visible:border-[#93C5FD] focus-visible:ring-[#2563EB]/15" />
                     </div>
                     <div>
-                        <label class="mb-1.5 block text-sm font-medium text-gray-700">Au</label>
-                        <Input v-model="filters.date_fin" type="date" class="border-gray-300" />
+                        <label class="mb-1.5 block text-[13px] font-medium text-[#475569]">Au</label>
+                        <Input v-model="filters.date_fin" type="date" class="h-10 rounded-lg border-[#E6EAF2] bg-[#F8FAFC] shadow-none focus-visible:border-[#93C5FD] focus-visible:ring-[#2563EB]/15" />
                     </div>
                     <div>
-                        <label class="mb-1.5 block text-sm font-medium text-gray-700">Recherche</label>
+                        <label class="mb-1.5 block text-[13px] font-medium text-[#475569]">Recherche</label>
                         <Input
                             v-model="filters.search"
                             type="text"
                             placeholder="Nom, prénom, matricule"
-                            class="border-gray-300"
+                            class="h-10 rounded-lg border-[#E6EAF2] bg-[#F8FAFC] shadow-none focus-visible:border-[#93C5FD] focus-visible:ring-[#2563EB]/15"
                             @keyup.enter="applyFilters"
                         />
                     </div>
                 </div>
-                <p v-if="exportMessage" class="mt-3 text-sm text-red-600">{{ exportMessage }}</p>
-                <div class="mt-4 flex flex-col gap-2 sm:flex-row">
-                    <Button class="bg-blue-600 hover:bg-blue-700" @click="applyFilters">Appliquer</Button>
-                    <Button
-                        variant="outline"
-                        @click="() => { filters.type = ''; filters.search = ''; filters.date_debut = ''; filters.date_fin = ''; exportMessage = ''; applyFilters(); }"
-                    >
+                <p v-if="exportMessage" class="mt-3 text-sm text-[#B91C1C]">{{ exportMessage }}</p>
+                <div class="mt-4 flex flex-wrap items-center gap-2">
+                    <button type="button" class="inline-flex h-10 items-center rounded-lg bg-[#2563EB] px-4 text-sm font-semibold text-white hover:bg-[#1D4ED8]" @click="applyFilters">
+                        Appliquer
+                    </button>
+                    <button type="button" class="inline-flex h-10 items-center rounded-lg px-3 text-sm font-medium text-[#475569] hover:bg-[#F8FAFC]" @click="() => { filters.type = ''; filters.search = ''; filters.date_debut = ''; filters.date_fin = ''; exportMessage = ''; applyFilters(); }">
                         Réinitialiser
-                    </Button>
-                    <Button variant="outline" class="border-gray-300" @click="exportMouvements">
-                        <Download class="mr-2 h-4 w-4" />
+                    </button>
+                    <button type="button" class="inline-flex h-10 items-center gap-1.5 rounded-lg px-3 text-sm font-medium text-[#475569] hover:bg-[#F8FAFC]" @click="exportMouvements">
+                        <Download class="h-4 w-4" />
                         Exporter
-                    </Button>
+                    </button>
                 </div>
-            </div>
+            </section>
 
             <DataTable
                 :headers="columns"
@@ -241,36 +269,37 @@ const tableData = computed(() =>
                 :current-page="currentPage"
                 :items-per-page="perPage"
                 :total-items="totalItems"
+                :show-select="false"
+                :selectable="false"
                 @page-change="handlePageChange"
                 @items-per-page-change="handleItemsPerPageChange"
             >
                 <template #item.date_effet="{ item }">
-                    <span class="text-gray-900">{{ formatDate(item.date_effet) }}</span>
+                    <span class="whitespace-nowrap text-sm text-[#0F172A]">{{ formatDate(item.date_effet) }}</span>
                 </template>
                 <template #item.collaborateur="{ item }">
-                    <Link
-                        v-if="item.profil"
-                        :href="`/profils/${item.profil.id}`"
-                        class="font-medium text-blue-700 hover:underline"
-                    >
-                        {{ item.collaborateur }}
+                    <Link v-if="item.profil" :href="`/profils/${item.profil.id}`" class="flex items-center gap-3">
+                        <span class="grid h-10 w-10 shrink-0 place-items-center rounded-full text-sm font-semibold" :class="teinte(item.collaborateur)">
+                            {{ getInitials(item.collaborateur) }}
+                        </span>
+                        <span class="min-w-0">
+                            <span class="block truncate font-semibold text-[#0F172A]">{{ item.collaborateur }}</span>
+                            <span class="block text-xs text-[#64748B]">{{ item.profil.matricule }}</span>
+                        </span>
                     </Link>
-                    <span v-else>{{ item.collaborateur }}</span>
-                    <div v-if="item.profil" class="text-xs text-gray-500">{{ item.profil.matricule }}</div>
+                    <span v-else class="text-sm text-[#64748B]">{{ item.collaborateur }}</span>
                 </template>
                 <template #item.type_label="{ item }">
-                    <span :class="['rounded-full px-3 py-1 text-xs font-medium', typeBadge(item.type)]">
+                    <span :class="['inline-flex whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-semibold', typeBadge(item.type)]">
                         {{ item.type_label }}
                     </span>
                 </template>
                 <template #item.detail="{ item }">
-                    <div class="text-sm text-gray-800">{{ item.detail }}</div>
-                    <div v-if="item.departement_avant !== item.departement_apres" class="text-xs text-gray-500">
-                        {{ item.departement_avant || '—' }} → {{ item.departement_apres || '—' }}
-                    </div>
+                    <p class="text-sm text-[#0F172A]">{{ item.detail }}</p>
+                    <p v-if="item.departement" class="mt-0.5 text-xs text-[#64748B]">{{ item.departement }}</p>
                 </template>
                 <template #item.motif="{ item }">
-                    <span class="text-gray-700">{{ item.motif || '—' }}</span>
+                    <span class="text-sm text-[#475569]">{{ item.motif || '—' }}</span>
                 </template>
             </DataTable>
         </div>

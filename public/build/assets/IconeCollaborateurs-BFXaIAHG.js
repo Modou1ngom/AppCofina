@@ -1,0 +1,6 @@
+import{c as r}from"./createLucideIcon-D01jhQ7a.js";import{_ as e}from"./_plugin-vue_export-helper-DlAUqK2U.js";import{a as t,I as o,o as a}from"./app-B_xmHRpT.js";/**
+ * @license lucide-vue-next v0.468.0 - ISC
+ *
+ * This source code is licensed under the ISC license.
+ * See the LICENSE file in the root directory of this source tree.
+ */const f=r("KeyRoundIcon",[["path",{d:"M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z",key:"1s6t7t"}],["circle",{cx:"16.5",cy:"7.5",r:".5",fill:"currentColor",key:"w0ekpg"}]]),i={},n={viewBox:"0 0 48 40",fill:"currentColor","aria-hidden":"true"};function l(s,c){return a(),t("svg",n,[...c[0]||(c[0]=[o('<circle cx="24" cy="10.5" r="7.5"></circle><path d="M11 35c0-7.7 5.8-13 13-13s13 5.3 13 13v1.5c0 .8-.7 1.5-1.5 1.5h-23c-.8 0-1.5-.7-1.5-1.5z"></path><circle cx="9.5" cy="14" r="5.5"></circle><path d="M0 33.8c0-5.8 4-9.8 9.5-9.8 2 0 3.8.5 5.3 1.5-2.6 2.6-4.2 6.1-4.6 10.3H1.3c-.7 0-1.3-.6-1.3-1.3z"></path><circle cx="38.5" cy="14" r="5.5"></circle><path d="M48 33.8c0-5.8-4-9.8-9.5-9.8-2 0-3.8.5-5.3 1.5 2.6 2.6 4.2 6.1 4.6 10.3h8.9c.7 0 1.3-.6 1.3-1.3z"></path>',6)])])}const u=e(i,[["render",l]]);export{u as I,f as K};

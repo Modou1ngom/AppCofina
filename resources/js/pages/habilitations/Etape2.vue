@@ -112,7 +112,7 @@ const submit = () => {
     <AppLayout :breadcrumbs="breadcrumbs">
         <div class="flex flex-col gap-6 p-6">
             <div class="mb-6">
-                <h1 class="text-2xl font-bold bg-primary text-primary-foreground px-6 py-3 rounded-lg mb-3">ÉTAPE 2 : DÉFINITION DES DROITS ET HABILITATIONS</h1>
+                <h1 class="text-2xl font-bold bg-[hsl(0_100%_45%)] text-white px-6 py-3 rounded-lg mb-3">ÉTAPE 2 : DÉFINITION DES DROITS ET HABILITATIONS</h1>
                
             </div>
 
@@ -135,7 +135,7 @@ const submit = () => {
                 >
                     <!-- Profil demandé -->
                     <div class="space-y-4">
-                        <h2 class="text-lg font-semibold bg-primary text-primary-foreground px-4 py-2 rounded-md">Profil demandé *</h2>
+                        <h2 class="text-lg font-semibold bg-[hsl(0_100%_45%)] text-white px-4 py-2 rounded-md">Profil demandé *</h2>
                         
                         <div class="grid gap-2">
                             <Label for="requested_profile">Description du profil demandé</Label>
@@ -154,7 +154,7 @@ const submit = () => {
 
                     <!-- Type de profil -->
                     <div class="space-y-4">
-                        <h2 class="text-lg font-semibold bg-primary text-primary-foreground px-4 py-2 rounded-md">Type de profil *</h2>
+                        <h2 class="text-lg font-semibold bg-[hsl(0_100%_45%)] text-white px-4 py-2 rounded-md">Type de profil *</h2>
                         
                         <div class="grid gap-4 md:grid-cols-2">
                             <div class="grid gap-2">
@@ -189,7 +189,7 @@ const submit = () => {
 
                     <!-- Applications -->
                     <div class="space-y-4">
-                        <h2 class="text-lg font-semibold bg-primary text-primary-foreground px-4 py-2 rounded-md">Applications / Services demandés</h2>
+                        <h2 class="text-lg font-semibold bg-[hsl(0_100%_45%)] text-white px-4 py-2 rounded-md">Applications / Services demandés</h2>
                        
                         
                         <div v-if="selectedApplications.length > 0" class="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
@@ -250,7 +250,7 @@ const submit = () => {
 
                     <!-- Commentaire N+1 -->
                     <div class="space-y-4">
-                        <h2 class="text-lg font-semibold bg-primary text-primary-foreground px-4 py-2 rounded-md">Commentaire</h2>
+                        <h2 class="text-lg font-semibold bg-[hsl(0_100%_45%)] text-white px-4 py-2 rounded-md">Commentaire</h2>
                         
                         <div class="grid gap-2">
                             <Label for="comment_n1">Commentaire (optionnel)</Label>

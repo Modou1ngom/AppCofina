@@ -12,6 +12,8 @@ export interface BreadcrumbItem {
 
 export interface NavItem {
     title: string;
+    /** Libellé complet affiché en infobulle quand le titre visible est raccourci. */
+    hint?: string;
     href?: NonNullable<InertiaLinkProps['href']>;
     icon?: LucideIcon;
     isActive?: boolean;

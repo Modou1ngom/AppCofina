@@ -3,11 +3,13 @@
 namespace App\Http\Controllers;
 
 use App\Exports\MouvementsExport;
+use App\Exports\MouvementsModeleExport;
 use App\Models\Agence;
 use App\Models\Departement;
 use App\Models\Profil;
 use App\Models\ProfilMouvement;
 use App\Services\ProfilMouvementService;
+use App\Support\MouvementExcelImport;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -66,6 +68,55 @@ class ProfilMouvementController extends Controller
         $fileName = $label.'_'.$validated['date_debut'].'_'.$validated['date_fin'].'.xlsx';
 
         return Excel::download(new MouvementsExport($query), $fileName);
+    }
+
+    public function createImport(): Response
+    {
+        return Inertia::render('profils/Mouvements/Import');
+    }
+
+    public function modeleImport(): BinaryFileResponse
+    {
+        return Excel::download(new MouvementsModeleExport, 'modele_mouvements.xlsx');
+    }
+
+    public function storeImport(Request $request, MouvementExcelImport $import): RedirectResponse
+    {
+        $request->validate([
+            'file' => 'required|file|mimes:xlsx,xls,csv|max:10240',
+        ], [
+            'file.required' => 'Sélectionnez le fichier de mouvements.',
+            'file.mimes' => 'Le fichier doit être un Excel (.xlsx, .xls) ou un CSV.',
+        ]);
+
+        set_time_limit(300);
+
+        $acteur = Auth::user();
+        if (! $acteur) {
+            abort(403);
+        }
+
+        $resultat = $import->importer(
+            $request->file('file')->getRealPath(),
+            $acteur,
+        );
+
+        if ($resultat['importes'] === 0) {
+            return back()->withErrors([
+                'file' => $resultat['erreurs'][0] ?? 'Aucune ligne n’a pu être importée.',
+            ])->with('import_erreurs', $resultat['erreurs']);
+        }
+
+        $message = $resultat['importes'].' mouvement'.($resultat['importes'] > 1 ? 's' : '').' importé'.($resultat['importes'] > 1 ? 's' : '');
+        if ($resultat['ignores'] > 0) {
+            $message .= ', '.$resultat['ignores'].' ligne'.($resultat['ignores'] > 1 ? 's' : '').' ignorée'.($resultat['ignores'] > 1 ? 's' : '');
+        }
+        $message .= '.';
+
+        return redirect()
+            ->route('profils.mouvements.index')
+            ->with('success', $message)
+            ->with('import_erreurs', $resultat['erreurs']);
     }
 
     /**

@@ -111,13 +111,13 @@ const submit = () => {
     <AppLayout :breadcrumbs="breadcrumbs">
         <div class="flex flex-col gap-6 p-6">
             <div class="mb-6">
-                <h1 class="text-2xl font-bold bg-primary text-primary-foreground px-6 py-3 rounded-lg mb-3">ÉTAPE 4 : VALIDATION N+2</h1>
+                <h1 class="text-2xl font-bold bg-[hsl(0_100%_45%)] text-white px-6 py-3 rounded-lg mb-3">ÉTAPE 4 : VALIDATION N+2</h1>
                 <p class="text-muted-foreground mt-1">Valider ou rejeter la demande d'habilitation en tant que N+2 du bénéficiaire</p>
             </div>
 
             <!-- Informations de la demande -->
             <div class="rounded-lg border border-sidebar-border bg-card p-6 space-y-4">
-                <h3 class="text-lg font-semibold bg-primary text-primary-foreground px-4 py-2 -mx-6 -mt-6 mb-4 rounded-t-lg">Résumé de la demande</h3>
+                <h3 class="text-lg font-semibold bg-[hsl(0_100%_45%)] text-white px-4 py-2 -mx-6 -mt-6 mb-4 rounded-t-lg">Résumé de la demande</h3>
                 
                 <div class="grid gap-4 md:grid-cols-2">
                     <div class="space-y-2">
@@ -177,7 +177,7 @@ const submit = () => {
                 <form @submit.prevent="submit" class="space-y-6">
                     <!-- Action -->
                     <div class="space-y-4">
-                        <h2 class="text-lg font-semibold bg-primary text-primary-foreground px-4 py-2 rounded-md">Décision *</h2>
+                        <h2 class="text-lg font-semibold bg-[hsl(0_100%_45%)] text-white px-4 py-2 rounded-md">Décision *</h2>
                         
                         <div class="grid gap-4 md:grid-cols-2">
                             <div
@@ -223,7 +223,7 @@ const submit = () => {
 
                     <!-- Commentaire -->
                     <div class="space-y-4" v-if="showCommentField">
-                        <h2 class="text-lg font-semibold bg-primary text-primary-foreground px-4 py-2 rounded-md">Commentaire *</h2>
+                        <h2 class="text-lg font-semibold bg-[hsl(0_100%_45%)] text-white px-4 py-2 rounded-md">Commentaire *</h2>
                         
                         <div class="grid gap-2">
                             <Label for="comment_n2">Motif du rejet</Label>
@@ -242,7 +242,7 @@ const submit = () => {
 
                     <!-- Commentaire optionnel pour approbation -->
                     <div class="space-y-4" v-if="actionSelected === 'approuver'">
-                        <h2 class="text-lg font-semibold bg-primary text-primary-foreground px-4 py-2 rounded-md">Commentaire (optionnel)</h2>
+                        <h2 class="text-lg font-semibold bg-[hsl(0_100%_45%)] text-white px-4 py-2 rounded-md">Commentaire (optionnel)</h2>
                         
                         <div class="grid gap-2">
                             <Label for="comment_n2_optional">Commentaire</Label>
@@ -260,7 +260,7 @@ const submit = () => {
 
                     <!-- Signature -->
                     <div class="space-y-4">
-                        <h2 class="text-lg font-semibold bg-primary text-primary-foreground px-4 py-2 rounded-md">
+                        <h2 class="text-lg font-semibold bg-[hsl(0_100%_45%)] text-white px-4 py-2 rounded-md">
                             Signature <span class="text-sm font-normal opacity-90">(obligatoire)</span>
                         </h2>
                         <ProfilSignatureSelector

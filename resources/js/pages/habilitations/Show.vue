@@ -116,20 +116,23 @@ const canAccessEtape2 = computed(() =>
     props.habilitation.status === 'draft'
 );
 
-// Étape 3 : Validation N+1 - accessible uniquement si l'utilisateur est le N+1 du demandeur
-// L'admin ne voit ce bouton que s'il est lui-même le N+1 du demandeur
+const memeProfil = (valeur: number | null | undefined, profilId: number) =>
+    valeur != null && Number(valeur) === Number(profilId);
+
+// Étape 3 : Validation N+1 du demandeur ou du bénéficiaire
 const canAccessEtape3 = computed(() => {
-    if (props.habilitation.status !== 'pending_n1') return false;
-    if (!currentProfil.value || !props.habilitation.requester) return false;
-    return props.habilitation.requester.n_plus_1_id === currentProfil.value.id;
+    if (props.habilitation.status !== 'pending_n1' || !currentProfil.value) return false;
+    const id = currentProfil.value.id;
+    return memeProfil(props.habilitation.requester?.n_plus_1_id, id)
+        || memeProfil(props.habilitation.beneficiary?.n_plus_1_id, id);
 });
 
-// Étape 4 : Validation N+2 - accessible uniquement si l'utilisateur est le N+2 du demandeur
-// L'admin ne voit ce bouton que s'il est lui-même le N+2 du demandeur
+// Étape 4 : Validation N+2 du demandeur ou du bénéficiaire
 const canAccessEtape4 = computed(() => {
-    if (props.habilitation.status !== 'pending_n2') return false;
-    if (!currentProfil.value || !props.habilitation.requester) return false;
-    return props.habilitation.requester.n_plus_2_id === currentProfil.value.id;
+    if (props.habilitation.status !== 'pending_n2' || !currentProfil.value) return false;
+    const id = currentProfil.value.id;
+    return memeProfil(props.habilitation.requester?.n_plus_2_id, id)
+        || memeProfil(props.habilitation.beneficiary?.n_plus_2_id, id);
 });
 
 // Étape 5 : Validation Contrôle - accessible uniquement si l'utilisateur a le rôle Contrôle
@@ -260,7 +263,7 @@ const handleEtape6Action = () => {
         <div class="flex flex-col gap-6 p-6">
             <div class="flex items-center justify-between mb-6">
                 <div class="w-full">
-                    <h1 class="text-2xl font-bold bg-primary text-primary-foreground px-6 py-3 rounded-lg mb-3">DEMANDE D'HABILITATIONS #{{ habilitation.id }}</h1>
+                    <h1 class="text-2xl font-bold bg-[hsl(0_100%_45%)] text-white px-6 py-3 rounded-lg mb-3">DEMANDE D'HABILITATIONS #{{ habilitation.id }}</h1>
                     <p class="text-muted-foreground mt-1">
                         Statut : 
                         <span
@@ -325,7 +328,7 @@ const handleEtape6Action = () => {
 
             <!-- Informations générales -->
             <div class="rounded-lg border border-sidebar-border bg-card p-6">
-                <h2 class="text-lg font-semibold bg-primary text-primary-foreground px-4 py-2 -mx-6 -mt-6 mb-4 rounded-t-lg">Informations générales</h2>
+                <h2 class="text-lg font-semibold bg-[hsl(0_100%_45%)] text-white px-4 py-2 -mx-6 -mt-6 mb-4 rounded-t-lg">Informations générales</h2>
                 
                 <div class="grid gap-6 md:grid-cols-2">
                     <div class="space-y-4">
@@ -364,7 +367,7 @@ const handleEtape6Action = () => {
 
             <!-- Détails de la demande -->
             <div class="rounded-lg border border-sidebar-border bg-card p-6" v-if="habilitation.requested_profile || habilitation.applications">
-                <h2 class="text-lg font-semibold bg-primary text-primary-foreground px-4 py-2 -mx-6 -mt-6 mb-4 rounded-t-lg">Détails de la demande</h2>
+                <h2 class="text-lg font-semibold bg-[hsl(0_100%_45%)] text-white px-4 py-2 -mx-6 -mt-6 mb-4 rounded-t-lg">Détails de la demande</h2>
                 
                 <div class="space-y-4">
                     <div v-if="habilitation.profile_type">
@@ -404,7 +407,7 @@ const handleEtape6Action = () => {
 
             <!-- Historique des validations -->
             <div class="rounded-lg border border-sidebar-border bg-card p-6">
-                <h2 class="text-lg font-semibold bg-primary text-primary-foreground px-4 py-2 -mx-6 -mt-6 mb-4 rounded-t-lg">Historique des validations</h2>
+                <h2 class="text-lg font-semibold bg-[hsl(0_100%_45%)] text-white px-4 py-2 -mx-6 -mt-6 mb-4 rounded-t-lg">Historique des validations</h2>
                 
                 <div class="space-y-4">
                     <!-- Validation N+1 -->

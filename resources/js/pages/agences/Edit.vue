@@ -7,7 +7,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import InputError from '@/components/InputError.vue';
 import FormSection from '@/components/FormSection.vue';
-import { Code } from 'lucide-vue-next';
+import ProfilSearchSelect from '@/components/ProfilSearchSelect.vue';
 
 interface Profil {
     id: number;
@@ -27,14 +27,14 @@ interface Props {
         nom: string;
         code_agent: string;
         description?: string;
-        latitude?: number | null;
-        longitude?: number | null;
         actif: boolean;
         chef_agence_id?: number;
         filiale_id?: number | null;
+        departement_id?: number | null;
     };
     profils: Profil[];
     filiales?: Filiale[];
+    departements?: { id: number; nom: string; direction?: string | null }[];
 }
 
 const props = defineProps<Props>();
@@ -50,22 +50,14 @@ const breadcrumbs: BreadcrumbItem[] = [
     },
 ];
 
-function coordToFormValue(v: number | null | undefined): string | number {
-    if (v === null || v === undefined) {
-        return '';
-    }
-    return v;
-}
-
 const form = useForm({
     nom: props.agence.nom,
     code_agent: props.agence.code_agent,
     description: props.agence.description || '',
-    latitude: coordToFormValue(props.agence.latitude),
-    longitude: coordToFormValue(props.agence.longitude),
     actif: props.agence.actif ? 'actif' : 'inactif' as 'actif' | 'inactif',
     chef_agence_id: props.agence.chef_agence_id || null,
     filiale_id: props.agence.filiale_id || null,
+    departement_id: props.agence.departement_id || null,
 });
 
 const submit = () => {
@@ -80,10 +72,7 @@ const submit = () => {
 
     <AppLayout :breadcrumbs="breadcrumbs">
         <div class="flex flex-col gap-6 p-6">
-            <div class="flex items-center gap-2">
-                <h1 class="text-3xl font-bold text-gray-900">Modifier l'agence</h1>
-                <Code class="h-5 w-5 text-gray-500" />
-            </div>
+            <h1 class="text-2xl font-semibold tracking-tight text-[var(--fiche-ink)]">Modifier l'agence</h1>
 
             <form @submit.prevent="submit" class="flex flex-col gap-6">
                 <FormSection :columns="2">
@@ -122,38 +111,6 @@ const submit = () => {
                         <InputError :message="form.errors.description" />
                     </div>
 
-                    <div class="col-span-2">
-                        <p class="text-muted-foreground mb-2 text-sm">Coordonnées GPS (optionnel, les deux champs doivent être renseignés)</p>
-                        <div class="grid gap-4 md:grid-cols-2">
-                            <div>
-                                <Label for="latitude" class="text-base font-medium text-gray-700">Latitude (°)</Label>
-                                <Input
-                                    id="latitude"
-                                    v-model="form.latitude"
-                                    type="text"
-                                    inputmode="decimal"
-                                    autocomplete="off"
-                                    placeholder="Ex: 14.7167230"
-                                    class="mt-1.5 border-gray-300 font-mono focus-visible:border-gray-400"
-                                />
-                                <InputError :message="form.errors.latitude" />
-                            </div>
-                            <div>
-                                <Label for="longitude" class="text-base font-medium text-gray-700">Longitude (°)</Label>
-                                <Input
-                                    id="longitude"
-                                    v-model="form.longitude"
-                                    type="text"
-                                    inputmode="decimal"
-                                    autocomplete="off"
-                                    placeholder="Ex: -17.4676861"
-                                    class="mt-1.5 border-gray-300 font-mono focus-visible:border-gray-400"
-                                />
-                                <InputError :message="form.errors.longitude" />
-                            </div>
-                        </div>
-                    </div>
-
                     <div>
                         <Label for="actif" class="text-base font-medium text-gray-700">Statut</Label>
                         <select
@@ -186,22 +143,33 @@ const submit = () => {
                         <InputError :message="form.errors.filiale_id" />
                     </div>
 
-                    <div class="col-span-2">
-                        <Label for="chef_agence_id" class="text-base font-medium text-gray-700">Chef d'agence</Label>
+                    <div>
+                        <Label for="departement_id" class="text-base font-medium text-gray-700">Département *</Label>
                         <select
-                            id="chef_agence_id"
-                            v-model="form.chef_agence_id"
+                            id="departement_id"
+                            v-model="form.departement_id"
+                            required
                             class="mt-1.5 flex h-9 w-full rounded-md border border-gray-300 bg-white px-3 py-1 text-base text-gray-900 shadow-sm transition-[color,box-shadow] outline-none focus-visible:border-gray-400 focus-visible:ring-1 focus-visible:ring-gray-400"
                         >
-                            <option :value="null">Aucun</option>
-                            <option
-                                v-for="profil in props.profils"
-                                :key="profil.id"
-                                :value="profil.id"
-                            >
-                                {{ profil.prenom }} {{ profil.nom }} ({{ profil.matricule }})
+                            <option :value="null">Sélectionner le département</option>
+                            <option v-for="departement in props.departements || []" :key="departement.id" :value="departement.id">
+                                {{ departement.direction ? `${departement.direction} — ${departement.nom}` : departement.nom }}
                             </option>
                         </select>
+                        <InputError :message="form.errors.departement_id" />
+                    </div>
+
+                    <div class="col-span-2">
+                        <Label for="responsable" class="text-base font-medium text-gray-700">Responsable *</Label>
+                        <div class="mt-1.5">
+                            <ProfilSearchSelect
+                                id="responsable"
+                                v-model="form.chef_agence_id"
+                                :profils="profils"
+                                :clear-option-label="false"
+                                placeholder="Rechercher le responsable…"
+                            />
+                        </div>
                         <InputError :message="form.errors.chef_agence_id" />
                     </div>
                 </FormSection>

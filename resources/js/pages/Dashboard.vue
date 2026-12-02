@@ -70,7 +70,7 @@ const props = defineProps<Props>();
 
 const breadcrumbs: BreadcrumbItem[] = [
     {
-        title: 'Tableau de matière',
+        title: 'Tableau de bord',
         href: dashboard().url,
     },
 ];
@@ -116,174 +116,123 @@ const formatDate = (dateString: string) => {
     });
 };
 
-const dashboardTitle = computed(() => {
+const dashboardTitle = computed(() => 'Tableau de bord');
+
+const dashboardSousTitre = computed(() => {
     const role = props.userRole || 'metier';
-    const titles: Record<string, string> = {
-        admin: 'Tableau de matière - Administrateur',
-        rh: 'Tableau de matière - Ressources Humaines',
-        controle: 'Tableau de matière - Contrôle Permanent',
-        executeur_it: 'Tableau de matière - Exécuteur IT',
-        metier: 'Tableau de matière',
+    const titres: Record<string, string> = {
+        rh: 'Ressources humaines',
+        controle: 'Contrôle permanent',
+        executeur_it: 'Exécution IT',
+        conformite: 'Conformité',
+        finance: 'Finance',
+        dga: 'Direction générale adjointe',
+        md: 'Direction générale',
+        logistique: 'Logistique',
+        facilities: 'Facilities',
     };
-    return titles[role] || 'Tableau de matière';
+    return titres[role] || 'Habilitations de votre périmètre';
 });
 </script>
 
 <template>
-    <Head title="Tableau de matière" />
+    <Head title="Tableau de bord" />
 
     <AppLayout :breadcrumbs="breadcrumbs">
-        <div class="relative flex h-full flex-1 flex-col gap-6 overflow-x-auto bg-gradient-to-br from-gray-50 via-white to-gray-50 p-8">
-            <!-- Header -->
-            <div class="mb-8">
-                <div class="mb-3 flex items-center gap-3">
-                    <div class="h-1 w-12 rounded-full bg-gradient-to-r from-blue-500 to-purple-500"></div>
-                    <h1 class="text-4xl font-bold tracking-tight text-gray-900">
-                        {{ dashboardTitle }}
-                    </h1>
-                </div>
-                <p class="ml-15 text-base font-medium text-gray-600">Vue d'ensemble des habilitations et statistiques</p>
-            </div>
+        <div class="tableau-rh flex flex-col gap-[var(--tb-space)] p-4 sm:p-6">
+            <header>
+                <h1 class="text-2xl font-semibold tracking-tight text-[var(--tb-ink)]">{{ dashboardTitle }}</h1>
+                <p class="mt-1 text-sm leading-5 text-[var(--tb-muted)]">{{ dashboardSousTitre }}</p>
+            </header>
 
-            <!-- Actions en attente -->
-            <div v-if="actionsEnAttente && actionsEnAttente.length > 0" class="mb-6 overflow-hidden rounded-xl border-2 border-yellow-200 bg-gradient-to-br from-yellow-50 to-orange-50 p-5 shadow-lg">
-                <div class="mb-4 flex items-center gap-3">
-                    <div class="rounded-full bg-gradient-to-br from-yellow-400 to-orange-400 p-2.5 shadow-md">
-                        <AlertCircle class="h-5 w-5 text-white" />
-                    </div>
-                    <h3 class="text-lg font-bold text-yellow-900">Actions en attente</h3>
-                </div>
-                <div class="space-y-2.5">
+            <section v-if="actionsEnAttente && actionsEnAttente.length > 0" aria-labelledby="a-traiter">
+                <h2 id="a-traiter" class="mb-3 text-base font-semibold text-[var(--tb-ink)]">À traiter</h2>
+                <div class="grid grid-cols-1 gap-[var(--tb-gap)] sm:grid-cols-2 xl:grid-cols-4">
                     <Link
                         v-for="action in actionsEnAttente"
                         :key="action.type"
                         :href="action.url"
-                        class="group flex items-center justify-between rounded-lg border border-yellow-200 bg-white p-4 shadow-sm transition-all hover:border-yellow-300 hover:shadow-md"
+                        class="flex h-full min-h-28 flex-col justify-between rounded-[var(--tb-radius)] border border-[#fed7aa] bg-[var(--tb-card)] p-4 shadow-[var(--tb-shadow)] transition hover:-translate-y-0.5"
                     >
-                        <span class="text-sm font-medium text-gray-700 group-hover:text-yellow-800 transition-colors">{{ action.label }}</span>
-                        <span class="rounded-full bg-gradient-to-r from-yellow-500 to-orange-500 px-4 py-1.5 text-xs font-bold text-white shadow-md group-hover:scale-105 transition-transform">
-                            {{ action.count }}
+                        <span class="flex items-center justify-between gap-3">
+                            <AlertCircle class="size-5 shrink-0 text-[var(--tb-orange)]" aria-hidden="true" />
+                            <span class="text-2xl font-semibold tabular-nums text-[var(--tb-orange)]">{{ action.count }}</span>
                         </span>
+                        <span class="mt-3 text-[13px] leading-5 text-[var(--tb-ink)]">{{ action.label }}</span>
                     </Link>
                 </div>
-            </div>
+            </section>
 
-            <!-- Cartes de statistiques principales -->
-            <div class="grid gap-5 md:grid-cols-2 lg:grid-cols-4">
-                <!-- Total Habilitations -->
-                <div class="group relative overflow-hidden rounded-xl border border-blue-200 bg-gradient-to-br from-blue-50 to-blue-100 p-6 shadow-lg transition-all duration-300 hover:scale-105 hover:shadow-xl">
-                    <div class="absolute -right-6 -top-6 h-24 w-24 rounded-full bg-blue-200/50 blur-2xl"></div>
-                    <div class="relative flex items-center justify-between">
-                        <div>
-                            <p class="mb-1 text-xs font-semibold uppercase tracking-wide text-blue-700">Total Habilitations</p>
-                            <p class="text-3xl font-bold text-blue-900">{{ statsHabilitations.total }}</p>
+            <section aria-labelledby="indicateurs">
+                <h2 id="indicateurs" class="mb-3 text-base font-semibold text-[var(--tb-ink)]">Indicateurs</h2>
+                <div class="grid grid-cols-1 gap-[var(--tb-gap)] md:grid-cols-2 xl:grid-cols-4">
+                    <article class="flex min-h-36 flex-col justify-between rounded-[var(--tb-radius)] border border-[var(--tb-border)] bg-[var(--tb-card)] p-4 shadow-[var(--tb-shadow)]">
+                        <div class="flex items-start justify-between gap-3">
+                            <p class="text-[13px] leading-5 text-[var(--tb-muted)]">Total habilitations</p>
+                            <span class="flex size-9 shrink-0 items-center justify-center rounded-full bg-[var(--tb-accent-soft)] text-[var(--tb-accent)]">
+                                <FileCheck class="size-4" aria-hidden="true" />
+                            </span>
                         </div>
-                        <div class="rounded-xl bg-gradient-to-br from-blue-500 to-blue-600 p-4 shadow-lg group-hover:scale-110 transition-transform">
-                            <FileCheck class="h-7 w-7 text-white" />
+                        <p class="mt-3 text-2xl font-semibold tabular-nums text-[var(--tb-ink)]">{{ statsHabilitations.total }}</p>
+                    </article>
+                    <article class="flex min-h-36 flex-col justify-between rounded-[var(--tb-radius)] border border-[var(--tb-border)] bg-[var(--tb-card)] p-4 shadow-[var(--tb-shadow)]">
+                        <div class="flex items-start justify-between gap-3">
+                            <p class="text-[13px] leading-5 text-[var(--tb-muted)]">En cours</p>
+                            <span class="flex size-9 shrink-0 items-center justify-center rounded-full bg-orange-100 text-[var(--tb-orange)]">
+                                <Clock class="size-4" aria-hidden="true" />
+                            </span>
                         </div>
-                    </div>
+                        <p class="mt-3 text-2xl font-semibold tabular-nums text-[var(--tb-ink)]">{{ totalEnCours }}</p>
+                    </article>
+                    <article class="flex min-h-36 flex-col justify-between rounded-[var(--tb-radius)] border border-[var(--tb-border)] bg-[var(--tb-card)] p-4 shadow-[var(--tb-shadow)]">
+                        <div class="flex items-start justify-between gap-3">
+                            <p class="text-[13px] leading-5 text-[var(--tb-muted)]">Terminées</p>
+                            <span class="flex size-9 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-[var(--tb-green)]">
+                                <CheckCircle class="size-4" aria-hidden="true" />
+                            </span>
+                        </div>
+                        <p class="mt-3 text-2xl font-semibold tabular-nums text-[var(--tb-ink)]">{{ statsHabilitations.completed }}</p>
+                    </article>
+                    <article class="flex min-h-36 flex-col justify-between rounded-[var(--tb-radius)] border border-[var(--tb-border)] bg-[var(--tb-card)] p-4 shadow-[var(--tb-shadow)]">
+                        <div class="flex items-start justify-between gap-3">
+                            <p class="text-[13px] leading-5 text-[var(--tb-muted)]">Profils actifs</p>
+                            <span class="flex size-9 shrink-0 items-center justify-center rounded-full bg-[var(--tb-accent-soft)] text-[var(--tb-accent)]">
+                                <Users class="size-4" aria-hidden="true" />
+                            </span>
+                        </div>
+                        <p class="mt-3 text-2xl font-semibold tabular-nums text-[var(--tb-ink)]">{{ statsProfils.actifs }}</p>
+                    </article>
                 </div>
+            </section>
 
-                <!-- Habilitations en cours -->
-                <div class="group relative overflow-hidden rounded-xl border border-orange-200 bg-gradient-to-br from-orange-50 to-orange-100 p-6 shadow-lg transition-all duration-300 hover:scale-105 hover:shadow-xl">
-                    <div class="absolute -right-6 -top-6 h-24 w-24 rounded-full bg-orange-200/50 blur-2xl"></div>
-                    <div class="relative flex items-center justify-between">
-                        <div>
-                            <p class="mb-1 text-xs font-semibold uppercase tracking-wide text-orange-700">En cours</p>
-                            <p class="text-3xl font-bold text-orange-900">{{ totalEnCours }}</p>
-                        </div>
-                        <div class="rounded-xl bg-gradient-to-br from-orange-500 to-orange-600 p-4 shadow-lg group-hover:scale-110 transition-transform">
-                            <Clock class="h-7 w-7 text-white" />
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Habilitations terminées -->
-                <div class="group relative overflow-hidden rounded-xl border border-green-200 bg-gradient-to-br from-green-50 to-green-100 p-6 shadow-lg transition-all duration-300 hover:scale-105 hover:shadow-xl">
-                    <div class="absolute -right-6 -top-6 h-24 w-24 rounded-full bg-green-200/50 blur-2xl"></div>
-                    <div class="relative flex items-center justify-between">
-                        <div>
-                            <p class="mb-1 text-xs font-semibold uppercase tracking-wide text-green-700">Terminées</p>
-                            <p class="text-3xl font-bold text-green-900">{{ statsHabilitations.completed }}</p>
-                        </div>
-                        <div class="rounded-xl bg-gradient-to-br from-green-500 to-green-600 p-4 shadow-lg group-hover:scale-110 transition-transform">
-                            <CheckCircle class="h-7 w-7 text-white" />
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Profils actifs -->
-                <div class="group relative overflow-hidden rounded-xl border border-purple-200 bg-gradient-to-br from-purple-50 to-purple-100 p-6 shadow-lg transition-all duration-300 hover:scale-105 hover:shadow-xl">
-                    <div class="absolute -right-6 -top-6 h-24 w-24 rounded-full bg-purple-200/50 blur-2xl"></div>
-                    <div class="relative flex items-center justify-between">
-                        <div>
-                            <p class="mb-1 text-xs font-semibold uppercase tracking-wide text-purple-700">Profils actifs</p>
-                            <p class="text-3xl font-bold text-purple-900">{{ statsProfils.actifs }}</p>
-                        </div>
-                        <div class="rounded-xl bg-gradient-to-br from-purple-500 to-purple-600 p-4 shadow-lg group-hover:scale-110 transition-transform">
-                            <Users class="h-7 w-7 text-white" />
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-
-
-            <!-- Habilitations récentes -->
-            <div class="rounded-xl border border-gray-200 bg-white p-6 shadow-lg">
-                <div class="mb-5 flex items-center justify-between">
-                    <div class="flex items-center gap-3">
-                        <div class="h-1 w-10 rounded-full bg-gradient-to-r from-blue-500 to-purple-500"></div>
-                        <h3 class="text-xl font-bold text-gray-900">Habilitations récentes</h3>
-                    </div>
-                    <Link
-                        href="/habilitations"
-                        class="group flex items-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 to-purple-600 px-4 py-2 text-sm font-semibold text-white shadow-md transition-all hover:scale-105 hover:shadow-lg"
-                    >
+            <section aria-labelledby="habilitations" class="rounded-[var(--tb-radius)] border border-[var(--tb-border)] bg-[var(--tb-card)] p-4 shadow-[var(--tb-shadow)]">
+                <div class="mb-3 flex items-center justify-between gap-3">
+                    <h2 id="habilitations" class="text-base font-semibold text-[var(--tb-ink)]">Habilitations récentes</h2>
+                    <Link href="/habilitations" class="text-[13px] font-medium text-[#1D4ED8] underline-offset-2 hover:underline">
                         Voir toutes
-                        <span class="transition-transform group-hover:translate-x-1">→</span>
                     </Link>
                 </div>
-                <div v-if="recentHabilitations && recentHabilitations.length > 0" class="space-y-3">
-                    <Link
-                        v-for="habilitation in recentHabilitations.slice(0, 5)"
-                        :key="habilitation.id"
-                        :href="`/habilitations/${habilitation.id}`"
-                        class="group flex items-center justify-between rounded-lg border-2 border-gray-100 bg-gradient-to-r from-white to-gray-50 p-5 shadow-sm transition-all hover:border-blue-200 hover:shadow-md"
-                    >
-                        <div class="flex items-center gap-4">
-                            <div class="relative">
-                                <div class="absolute inset-0 rounded-xl bg-blue-500 blur-md opacity-30 group-hover:opacity-50 transition-opacity"></div>
-                                <div class="relative flex h-12 w-12 items-center justify-center rounded-xl bg-gradient-to-br from-blue-500 to-purple-500 text-sm font-bold text-white shadow-lg group-hover:scale-110 transition-transform">
-                                    #{{ habilitation.id }}
-                                </div>
-                            </div>
-                            <div>
-                                <p class="mb-1 font-semibold text-gray-900">
+                <p v-if="!recentHabilitations || recentHabilitations.length === 0" class="text-[13px] leading-5 text-[var(--tb-muted)]">
+                    Aucune habilitation récente.
+                </p>
+                <ul v-else class="divide-y divide-[var(--tb-border)]">
+                    <li v-for="habilitation in recentHabilitations.slice(0, 5)" :key="habilitation.id">
+                        <Link :href="`/habilitations/${habilitation.id}`" class="flex flex-wrap items-center justify-between gap-2 py-3">
+                            <span>
+                                <span class="block text-sm font-medium text-[var(--tb-ink)]">
                                     {{ habilitation.beneficiary.prenom }} {{ habilitation.beneficiary.nom }}
-                                </p>
-                                <p class="text-sm font-medium text-gray-500">
+                                </span>
+                                <span class="block text-[13px] leading-5 text-[var(--tb-muted)]">
                                     Par {{ habilitation.requester.prenom }} {{ habilitation.requester.nom }}
-                                </p>
-                            </div>
-                        </div>
-                        <span
-                            :class="[
-                                'rounded-full px-4 py-2 text-xs font-bold shadow-sm',
-                                getStatutBadge(habilitation.status).class
-                            ]"
-                        >
-                            {{ getStatutBadge(habilitation.status).label }}
-                        </span>
-                    </Link>
-                </div>
-                <div v-else class="py-16 text-center">
-                    <div class="mx-auto mb-4 h-16 w-16 rounded-full bg-gray-100 p-4">
-                        <FileCheck class="h-8 w-8 text-gray-400" />
-                    </div>
-                    <p class="font-medium text-gray-500">Aucune habilitation récente</p>
-                </div>
-            </div>
+                                </span>
+                            </span>
+                            <span class="rounded-full px-3 py-1 text-[13px] font-medium" :class="getStatutBadge(habilitation.status).class">
+                                {{ getStatutBadge(habilitation.status).label }}
+                            </span>
+                        </Link>
+                    </li>
+                </ul>
+            </section>
         </div>
     </AppLayout>
 </template>

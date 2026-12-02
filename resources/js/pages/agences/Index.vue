@@ -4,6 +4,7 @@ import AppLayout from '@/layouts/AppLayout.vue';
 import { type BreadcrumbItem } from '@/types';
 import { Button } from '@/components/ui/button';
 import DataTable, { type Column } from '@/components/DataTable.vue';
+import ListeConsultation, { type CarteConsultation } from '@/components/ListeConsultation.vue';
 import { Code, Eye, Pencil, Trash2 } from 'lucide-vue-next';
 import { computed } from 'vue';
 
@@ -12,6 +13,8 @@ interface Agence {
     nom: string;
     code_agent: string;
     description?: string;
+    departement?: { id: number; nom: string; direction?: string | null } | null;
+    chef_agence?: { prenom: string; nom: string } | null;
     latitude?: number | null;
     longitude?: number | null;
     actif: boolean;
@@ -28,9 +31,10 @@ interface Props {
         per_page?: number;
         last_page?: number;
     };
+    peutGerer?: boolean;
 }
 
-const props = defineProps<Props>();
+const props = withDefaults(defineProps<Props>(), { peutGerer: false });
 
 const currentPage = computed(() => props.agences.current_page || props.agences.meta?.current_page || 1);
 const totalItems = computed(() => props.agences.total || props.agences.meta?.total || 0);
@@ -77,8 +81,12 @@ const getStatusLabel = (actif: boolean) => {
 
 const columns: Column[] = [
     {
+        key: 'departement',
+        title: 'Département',
+    },
+    {
         key: 'nom',
-        title: 'NAME',
+        title: 'Service / Agence',
         sortable: true,
     },
     {
@@ -89,10 +97,6 @@ const columns: Column[] = [
     {
         key: 'description',
         title: 'DESCRIPTION',
-    },
-    {
-        key: 'gps',
-        title: 'GPS',
     },
     {
         key: 'actif',
@@ -109,17 +113,29 @@ const tableData = computed(() => {
     const agencesArray = Array.isArray(agencesData) ? agencesData : [];
     return agencesArray.map(agence => ({
         id: agence.id,
+        departement: agence.departement
+            ? (agence.departement.direction ? `${agence.departement.direction} — ${agence.departement.nom}` : agence.departement.nom)
+            : 'Non renseigné',
         nom: agence.nom,
         code_agent: agence.code_agent,
         description: agence.description || '-',
-        gps:
-            agence.latitude != null && agence.longitude != null
-                ? `${Number(agence.latitude).toFixed(5)}, ${Number(agence.longitude).toFixed(5)}`
-                : '—',
+        responsable: agence.chef_agence
+            ? `${agence.chef_agence.prenom} ${agence.chef_agence.nom}`
+            : 'Non renseigné',
+        effectif: agence.profils_count ?? 0,
         actif: agence.actif,
         agence: agence,
     }));
 });
+
+const cartes = computed<CarteConsultation[]>(() => tableData.value.map((agence) => ({
+    id: agence.id,
+    href: `/agences/${agence.id}`,
+    nom: agence.nom,
+    surtitre: agence.departement,
+    responsable: agence.responsable,
+    mesure: { valeur: agence.effectif, libelle: 'Effectif' },
+})));
 
 const breadcrumbs: BreadcrumbItem[] = [
     {
@@ -139,13 +155,25 @@ const deleteAgence = (id: number) => {
     <Head title="Agences" />
 
     <AppLayout :breadcrumbs="breadcrumbs">
-        <div class="flex flex-col gap-6 p-6">
+        <ListeConsultation
+            v-if="!peutGerer"
+            titre="Agences"
+            introduction="Chaque agence, son département, son responsable et son effectif."
+            libelle-total="agences"
+            :cartes="cartes"
+            :page="currentPage"
+            :par-page="perPage"
+            :total="totalItems"
+            @page="handlePageChange"
+            @par-page="handleItemsPerPageChange"
+        />
+        <div v-else class="flex flex-col gap-6 p-6">
             <div class="flex items-center justify-between">
                 <div class="flex items-center gap-2">
                     <h1 class="text-3xl font-bold text-gray-900">Liste des agences</h1>
                     <Code class="h-5 w-5 text-gray-500" />
                 </div>
-                <Link href="/agences/create">
+                <Link v-if="peutGerer" href="/agences/create">
                     <Button>Nouvelle agence</Button>
                 </Link>
             </div>
@@ -156,10 +184,15 @@ const deleteAgence = (id: number) => {
                 :current-page="currentPage"
                 :items-per-page="perPage"
                 :total-items="totalItems"
-                show-select
+                :show-select="peutGerer"
+                :selectable="peutGerer"
                 @page-change="handlePageChange"
                 @items-per-page-change="handleItemsPerPageChange"
             >
+                <template #item.departement="{ item }">
+                    <span class="text-gray-900">{{ item.departement }}</span>
+                </template>
+
                 <template #item.nom="{ item }">
                     <span class="text-gray-900 font-medium">{{ item.nom }}</span>
                 </template>
@@ -170,10 +203,6 @@ const deleteAgence = (id: number) => {
 
                 <template #item.description="{ item }">
                     <span class="text-gray-900">{{ item.description }}</span>
-                </template>
-
-                <template #item.gps="{ item }">
-                    <span class="text-gray-700 font-mono text-sm">{{ item.gps }}</span>
                 </template>
 
                 <template #item.actif="{ item }">
@@ -196,6 +225,7 @@ const deleteAgence = (id: number) => {
                         >
                             <Eye class="h-5 w-5" />
                         </Link>
+                        <template v-if="peutGerer">
                         <Link
                             :href="`/agences/${item.id}/edit`"
                             class="inline-flex items-center justify-center rounded-md p-2 text-gray-600 hover:bg-gray-100 hover:text-gray-900 transition-colors"
@@ -210,6 +240,7 @@ const deleteAgence = (id: number) => {
                         >
                             <Trash2 class="h-5 w-5" />
                         </button>
+                        </template>
                     </div>
                 </template>
             </DataTable>

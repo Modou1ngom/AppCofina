@@ -28,7 +28,7 @@ const useRegistered = defineModel<boolean>('useRegistered', { default: false });
 
 const hasStored = computed(() => !!props.storedSignature);
 const useStored = useRegistered;
-const showPad = ref(!hasStored.value);
+const showPad = ref(false);
 const showImport = ref(false);
 const signatureRef = ref<InstanceType<typeof SignaturePad> | null>(null);
 const fileInput = ref<HTMLInputElement | null>(null);

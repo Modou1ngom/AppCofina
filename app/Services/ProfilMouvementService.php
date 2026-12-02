@@ -99,9 +99,9 @@ class ProfilMouvementService
             'n_plus_1_id' => array_key_exists('n_plus_1_id', $nouveau) ? $this->nullableInt($nouveau['n_plus_1_id'] ?? null) : $avant['n_plus_1_id'],
         ];
 
-        if ($this->snapshotsIdentiques($avant, $apres)) {
+        if (! $this->posteAChange($avant, $apres)) {
             throw ValidationException::withMessages([
-                'fonction' => 'Aucun changement de poste, d’agence ou de N+1 n’a été détecté.',
+                'fonction' => 'Aucun changement de fonction, de département ou de site. Désigner un N+1 ne constitue pas un changement de poste.',
             ]);
         }
 
@@ -175,7 +175,7 @@ class ProfilMouvementService
             return;
         }
 
-        if ($this->snapshotsIdentiques($avant, $apres)) {
+        if (! $this->posteAChange($avant, $apres)) {
             return;
         }
 
@@ -257,16 +257,31 @@ class ProfilMouvementService
         return null;
     }
 
-    /**
-     * @param  array{fonction?: ?string, departement?: ?string, site?: ?string, n_plus_1_id?: ?int}  $a
-     * @param  array{fonction?: ?string, departement?: ?string, site?: ?string, n_plus_1_id?: ?int}  $b
-     */
-    private function snapshotsIdentiques(array $a, array $b): bool
+    public function definirNPlus1(Profil $profil, Profil $nPlus1): void
     {
-        return ($a['fonction'] ?? null) === ($b['fonction'] ?? null)
-            && ($a['departement'] ?? null) === ($b['departement'] ?? null)
-            && ($a['site'] ?? null) === ($b['site'] ?? null)
-            && ($a['n_plus_1_id'] ?? null) === ($b['n_plus_1_id'] ?? null);
+        if ((int) $profil->n_plus_1_id === $nPlus1->id) {
+            return;
+        }
+
+        DB::transaction(function () use ($profil, $nPlus1) {
+            $profil->update([
+                'n_plus_1_id' => $nPlus1->id,
+                'n_plus_2_id' => $this->resoudreNPlus2($nPlus1->id, $profil->id),
+            ]);
+
+            $this->recalculerNPlus2DesSubordonnes($profil->fresh());
+        });
+    }
+
+    /**
+     * @param  array{fonction?: ?string, departement?: ?string, site?: ?string}  $avant
+     * @param  array{fonction?: ?string, departement?: ?string, site?: ?string}  $apres
+     */
+    private function posteAChange(array $avant, array $apres): bool
+    {
+        return ($avant['fonction'] ?? null) !== ($apres['fonction'] ?? null)
+            || ($avant['departement'] ?? null) !== ($apres['departement'] ?? null)
+            || ($avant['site'] ?? null) !== ($apres['site'] ?? null);
     }
 
     private function nullableString(mixed $value): ?string

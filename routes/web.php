@@ -6,6 +6,7 @@ use App\Http\Controllers\AvanceSalaireBaremeController;
 use App\Http\Controllers\AvanceSalaireDemandeController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DepartementController;
+use App\Http\Controllers\DirectionController;
 use App\Http\Controllers\EnqueteSatisfactionController;
 use App\Http\Controllers\FilialeController;
 use App\Http\Controllers\HabilitationController;
@@ -13,6 +14,7 @@ use App\Http\Controllers\ProfilController;
 use App\Http\Controllers\ProfilMouvementController;
 use App\Http\Controllers\ProfilPointageController;
 use App\Http\Controllers\RoleController;
+use App\Http\Controllers\ServiceController;
 use App\Http\Controllers\SigAlertesDoublonsController;
 use App\Http\Controllers\SigDetectionAutomatiqueController;
 use App\Http\Controllers\SigEncoursConformiteController;
@@ -46,29 +48,77 @@ Route::middleware(['auth'])->group(function () {
 
 require __DIR__.'/settings.php';
 
-// Routes pour les profils - Admin et RH peuvent créer/éditer/supprimer
+// Routes pour les profils - Admin, gestionnaire RH et responsable RH
 Route::middleware(['auth'])->group(function () {
-    Route::get('profils/import', [ProfilController::class, 'showImport'])->name('profils.import')->middleware('role:admin,rh');
-    Route::post('profils/import', [ProfilController::class, 'import'])->name('profils.import.store')->middleware('role:admin,rh');
-    Route::get('profils/export', [ProfilController::class, 'export'])->name('profils.export')->middleware('role:admin,rh');
+    Route::get('profils/performances/import', [\App\Http\Controllers\PerformanceImportController::class, 'create'])->name('profils.performances.import')->middleware('role:admin,responsable_rh,responsable-rh,rh_performance');
+    Route::get('profils/performances/modele', [\App\Http\Controllers\PerformanceImportController::class, 'modele'])->name('profils.performances.modele')->middleware('role:admin,responsable_rh,responsable-rh,rh_performance');
+    Route::post('profils/performances/import', [\App\Http\Controllers\PerformanceImportController::class, 'store'])->name('profils.performances.import.store')->middleware('role:admin,responsable_rh,responsable-rh,rh_performance');
+    Route::get('profils/delegation-remuneration', [\App\Http\Controllers\RemunerationDelegationController::class, 'index'])
+        ->name('profils.delegation-remuneration')
+        ->middleware('role:responsable_rh,responsable-rh');
+    Route::put('profils/delegation-remuneration/{user}', [\App\Http\Controllers\RemunerationDelegationController::class, 'update'])
+        ->name('profils.delegation-remuneration.update')
+        ->middleware('role:responsable_rh,responsable-rh');
+    Route::get('profils/import', [ProfilController::class, 'showImport'])->name('profils.import')->middleware('role:admin,rh,responsable_rh,responsable-rh');
+    Route::get('profils/import/modele', [ProfilController::class, 'modeleImport'])->name('profils.import.modele')->middleware('role:admin,rh,responsable_rh,responsable-rh');
+    Route::post('profils/import', [ProfilController::class, 'import'])->name('profils.import.store')->middleware('role:admin,rh,responsable_rh,responsable-rh');
+    Route::get('profils/export', [ProfilController::class, 'export'])->name('profils.export')->middleware('role:admin,rh,responsable_rh,responsable-rh');
+    Route::get('profils/revue-acces/export', [ProfilController::class, 'exportRevueAcces'])->name('profils.revue-acces.export')->middleware('role:admin,rh,responsable_rh,responsable-rh');
     Route::get('profils/pointage', [ProfilPointageController::class, 'index'])
         ->name('profils.pointage')
         ->middleware('role:admin,rh,it');
     Route::post('profils/{profil}/pointage', [ProfilPointageController::class, 'confirmer'])
         ->name('profils.pointage.confirmer')
         ->middleware('role:admin,it');
-    Route::middleware('role:admin,rh')->group(function () {
+    Route::middleware('role:admin,rh,responsable_rh,responsable-rh')->group(function () {
         Route::get('profils/mouvements/export', [ProfilMouvementController::class, 'export'])->name('profils.mouvements.export');
+        Route::get('profils/mouvements/import', [ProfilMouvementController::class, 'createImport'])->name('profils.mouvements.import');
+        Route::get('profils/mouvements/modele', [ProfilMouvementController::class, 'modeleImport'])->name('profils.mouvements.modele');
+        Route::post('profils/mouvements/import', [ProfilMouvementController::class, 'storeImport'])->name('profils.mouvements.import.store');
         Route::get('profils/mouvements', [ProfilMouvementController::class, 'index'])->name('profils.mouvements.index');
         Route::get('profils/mouvements/depart', [ProfilMouvementController::class, 'createDepart'])->name('profils.mouvements.depart');
         Route::post('profils/mouvements/depart', [ProfilMouvementController::class, 'storeDepart'])->name('profils.mouvements.depart.store');
         Route::get('profils/mouvements/changement-poste', [ProfilMouvementController::class, 'createChangementPoste'])->name('profils.mouvements.changement-poste');
         Route::post('profils/mouvements/changement-poste', [ProfilMouvementController::class, 'storeChangementPoste'])->name('profils.mouvements.changement-poste.store');
     });
-    Route::resource('profils', ProfilController::class)->middleware('role:admin,rh');
+    Route::post('profils/{profil}/documents', [ProfilController::class, 'enregistrerDocument'])
+        ->name('profils.documents.store')
+        ->middleware('role:admin,rh,responsable_rh,responsable-rh');
+    Route::get('profils/{profil}/documents/annexes/{document}', [ProfilController::class, 'voirDocumentAnnexe'])
+        ->name('profils.documents.annexes.show');
+    Route::delete('profils/{profil}/documents/annexes/{document}', [ProfilController::class, 'supprimerDocumentAnnexe'])
+        ->name('profils.documents.annexes.destroy')
+        ->middleware('role:admin,rh,responsable_rh,responsable-rh');
+    Route::post('profils/{profil}/documents/annexes/{document}/cv', [ProfilController::class, 'definirCv'])
+        ->name('profils.documents.annexes.cv')
+        ->middleware('role:admin,rh,responsable_rh,responsable-rh');
+    Route::post('profils/{profil}/formations', [ProfilController::class, 'enregistrerFormation'])
+        ->name('profils.formations.store')
+        ->middleware('role:admin,rh,responsable_rh,responsable-rh');
+    Route::delete('profils/{profil}/formations/{formation}', [ProfilController::class, 'supprimerFormation'])
+        ->name('profils.formations.destroy')
+        ->middleware('role:admin,rh,responsable_rh,responsable-rh');
+    Route::get('profils/{profil}/formations/{formation}/piece', [ProfilController::class, 'voirPieceFormation'])
+        ->name('profils.formations.piece');
+    Route::post('profils/{profil}/n-plus-1', [ProfilController::class, 'definirNPlus1'])
+        ->name('profils.n-plus-1')
+        ->middleware('role:admin,rh,responsable_rh,responsable-rh');
+    Route::post('profils/{profil}/remunerations', [ProfilController::class, 'enregistrerRemuneration'])
+        ->name('profils.remunerations.store')
+        ->middleware('role:admin,responsable_rh,responsable-rh,rh_remuneration');
+    Route::get('profils/{profil}/documents/{type}', [ProfilController::class, 'voirDocument'])
+        ->name('profils.documents.show');
+    Route::resource('profils', ProfilController::class)->except(['show'])->middleware('role:admin,rh,responsable_rh,responsable-rh');
+    Route::get('profils/{profil}', [ProfilController::class, 'show'])->name('profils.show');
     Route::resource('roles', RoleController::class)->middleware('role:admin');
-    Route::resource('departements', DepartementController::class)->middleware('role:admin');
-    Route::resource('agences', AgenceController::class)->middleware('role:admin');
+    Route::resource('directions', DirectionController::class)->except(['index', 'show'])->middleware('role:it');
+    Route::resource('directions', DirectionController::class)->only(['index', 'show'])->middleware('role:admin,rh,responsable_rh,responsable-rh,it');
+    Route::resource('departements', DepartementController::class)->except(['index', 'show'])->middleware('role:it');
+    Route::resource('departements', DepartementController::class)->only(['index', 'show'])->middleware('role:admin,rh,responsable_rh,responsable-rh,it');
+    Route::resource('services', ServiceController::class)->except(['index', 'show'])->middleware('role:it');
+    Route::resource('services', ServiceController::class)->only(['index', 'show'])->middleware('role:admin,rh,responsable_rh,responsable-rh,it');
+    Route::resource('agences', AgenceController::class)->except(['index', 'show'])->middleware('role:it');
+    Route::resource('agences', AgenceController::class)->only(['index', 'show'])->middleware('role:admin,rh,responsable_rh,responsable-rh,it');
     Route::resource('filiales', FilialeController::class)->middleware('role:super_admin');
     Route::resource('applications', ApplicationController::class)
         ->middleware('role:admin')

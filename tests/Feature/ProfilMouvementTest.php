@@ -261,4 +261,55 @@ test('les pages mouvements rh s affichent', function () {
     $this->actingAs($user)->get(route('profils.mouvements.changement-poste'))
         ->assertOk()
         ->assertInertia(fn ($page) => $page->component('profils/Mouvements/ChangementPoste'));
+
+    $this->actingAs($user)->get(route('profils.mouvements.import'))
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page->component('profils/Mouvements/Import'));
+});
+
+test('le modele mouvements se telecharge en excel', function () {
+    $user = utilisateurRhPourMouvements();
+
+    $this->actingAs($user)
+        ->get(route('profils.mouvements.modele'))
+        ->assertOk()
+        ->assertDownload('modele_mouvements.xlsx');
+});
+
+test('on peut importer un historique de mobilite sans modifier la fiche', function () {
+    $user = utilisateurRhPourMouvements();
+    $profil = profilStaff([
+        'matricule' => 'M0935',
+        'prenom' => 'Makhaina',
+        'nom' => 'AIDARA',
+        'fonction' => 'Gestionnaire Polyvalent',
+        'departement' => 'EXPLOITATION',
+        'site' => 'Dakar',
+    ]);
+
+    $classeur = new \PhpOffice\PhpSpreadsheet\Spreadsheet();
+    $classeur->getActiveSheet()->fromArray([
+        ['Matricule', 'Prénom', 'Nom', 'Type', 'Date', 'Fonction avant', 'Fonction après', 'Département avant', 'Département après', 'Site avant', 'Site après', 'Motif'],
+        ['M0935', 'Makhaina', 'AIDARA', 'Changement de poste', '09/11/2026', 'Stagiaire Gestionnaire Polyvalent', 'Gestionnaire Polyvalent', 'EXPLOITATION', 'EXPLOITATION', 'Dakar', 'Dakar', 'Promotion'],
+    ]);
+    $chemin = tempnam(sys_get_temp_dir(), 'mvt').'.xlsx';
+    (new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($classeur))->save($chemin);
+
+    $this->actingAs($user)
+        ->post(route('profils.mouvements.import.store'), [
+            'file' => new \Illuminate\Http\UploadedFile($chemin, 'mouvements.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', null, true),
+        ])
+        ->assertRedirect(route('profils.mouvements.index'))
+        ->assertSessionHas('success');
+
+    $profil->refresh();
+    expect($profil->fonction)->toBe('Gestionnaire Polyvalent');
+
+    $this->assertDatabaseHas('profil_mouvements', [
+        'profil_id' => $profil->id,
+        'type' => ProfilMouvement::TYPE_CHANGEMENT_POSTE,
+        'fonction_avant' => 'Stagiaire Gestionnaire Polyvalent',
+        'fonction_apres' => 'Gestionnaire Polyvalent',
+        'motif' => 'Promotion',
+    ]);
 });

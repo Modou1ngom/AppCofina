@@ -216,6 +216,11 @@ class User extends Authenticatable
             return null;
         }
 
+        // Le responsable RH non rattaché à une filiale voit l'ensemble des staff.
+        if ($this->isResponsableRh() && $this->primaryFilialeId() === null) {
+            return null;
+        }
+
         $id = $this->primaryFilialeId();
 
         return $id !== null ? [$id] : [];
@@ -227,13 +232,17 @@ class User extends Authenticatable
             return true;
         }
 
+        $allowed = $this->allowedFilialeIds();
+
+        if ($allowed === null) {
+            return true;
+        }
+
         if ($filialeId === null) {
             return false;
         }
 
-        $allowed = $this->allowedFilialeIds();
-
-        return in_array($filialeId, $allowed ?? [], true);
+        return in_array($filialeId, $allowed, true);
     }
 
     /**
@@ -267,7 +276,7 @@ class User extends Authenticatable
 
         $allowed = $this->allowedFilialeIds();
 
-        if ($this->isAdmin() || $this->isRh()) {
+        if ($this->isAdmin() || $this->isRh() || $this->isResponsableRh()) {
             $this->applyFilialeScopeToQuery($query);
 
             return;
@@ -327,6 +336,10 @@ class User extends Authenticatable
 
         $allowed = $this->allowedFilialeIds();
 
+        if ($allowed === null) {
+            return;
+        }
+
         if ($allowed === []) {
             $query->whereRaw('0 = 1');
 
@@ -367,7 +380,7 @@ class User extends Authenticatable
             return true;
         }
 
-        if ($this->isAdmin() || $this->isRh()) {
+        if ($this->isAdmin() || $this->isRh() || $this->isResponsableRh()) {
             return $this->canAccessFiliale($profil->filiale_id ? (int) $profil->filiale_id : null);
         }
 
@@ -437,7 +450,39 @@ class User extends Authenticatable
      */
     public function isResponsableRh(): bool
     {
-        return $this->hasRole('responsable_rh');
+        return $this->hasAnyRole(['responsable_rh', 'responsable-rh']);
+    }
+
+    /**
+     * Délégué rémunération (rôle rh_remuneration).
+     */
+    public function isRhRemuneration(): bool
+    {
+        return $this->hasRole('rh_remuneration');
+    }
+
+    /**
+     * Délégué performance / évaluations (rôle rh_performance).
+     */
+    public function isRhPerformance(): bool
+    {
+        return $this->hasRole('rh_performance');
+    }
+
+    /**
+     * Accès à la rémunération : admin, responsable RH, ou délégataire rh_remuneration.
+     */
+    public function peutGererRemuneration(): bool
+    {
+        return $this->isAdmin() || $this->isResponsableRh() || $this->isRhRemuneration();
+    }
+
+    /**
+     * Accès à la performance / évaluations : admin, responsable RH, ou délégataire rh_performance.
+     */
+    public function peutGererPerformance(): bool
+    {
+        return $this->isAdmin() || $this->isResponsableRh() || $this->isRhPerformance();
     }
 
     public function isFinance(): bool

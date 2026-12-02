@@ -18,6 +18,7 @@ class Agence extends Model
         'actif',
         'chef_agence_id',
         'filiale_id',
+        'departement_id',
     ];
 
     protected $casts = [
@@ -48,6 +49,11 @@ class Agence extends Model
     public function filiale()
     {
         return $this->belongsTo(Filiale::class, 'filiale_id');
+    }
+
+    public function departement()
+    {
+        return $this->belongsTo(Departement::class, 'departement_id');
     }
 
     /**

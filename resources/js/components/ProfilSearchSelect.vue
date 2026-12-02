@@ -42,7 +42,8 @@ const rootRef = ref<HTMLElement | null>(null);
 const dropdownRef = ref<HTMLElement | null>(null);
 const open = ref(false);
 const search = ref('');
-const dropdownStyle = ref({ top: '0px', left: '0px', width: '0px' });
+const dropdownStyle = ref({ top: '0px', bottom: 'auto', left: '0px', width: '0px' });
+const DROPDOWN_MAX_HEIGHT = 320;
 
 const options = computed(() => {
     if (props.excludeId == null) {
@@ -87,8 +88,11 @@ function updateDropdownPosition() {
     }
 
     const rect = rootRef.value.getBoundingClientRect();
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const openUpward = spaceBelow < DROPDOWN_MAX_HEIGHT && rect.top > spaceBelow;
     dropdownStyle.value = {
-        top: `${rect.bottom + 6}px`,
+        top: openUpward ? 'auto' : `${rect.bottom + 6}px`,
+        bottom: openUpward ? `${window.innerHeight - rect.top + 6}px` : 'auto',
         left: `${rect.left}px`,
         width: `${rect.width}px`,
     };

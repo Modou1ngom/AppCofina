@@ -50,6 +50,18 @@ class RoleSeeder extends Seeder
                 'actif' => true,
             ],
             [
+                'nom' => 'Rémunération',
+                'slug' => 'rh_remuneration',
+                'description' => 'Délégation RH — gestion de la rémunération uniquement (attribuable par le responsable RH)',
+                'actif' => true,
+            ],
+            [
+                'nom' => 'Performance',
+                'slug' => 'rh_performance',
+                'description' => 'Délégation RH — évaluations et import performance uniquement (attribuable par le responsable RH)',
+                'actif' => true,
+            ],
+            [
                 'nom' => 'Profil Finance (CFO)',
                 'slug' => 'finance',
                 'description' => 'Profil Finance / CFO — validation des avances sur salaire (circuit CFO ou étape CFO avant MD)',

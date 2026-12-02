@@ -153,22 +153,57 @@ class ProfilBulkImportService
             $statut = $this->resolveStatut($row, $mappedColumns);
             $typeOffice = $this->resolveTypeOffice($row, $mappedColumns);
 
+            $filialeId = $filialeSenegal->id;
+            $filialeNom = $this->optionalCell($row, $mappedColumns, 'filiale');
+            if ($filialeNom !== null) {
+                $filiale = Filiale::query()->firstOrCreate(
+                    ['nom' => $filialeNom],
+                    ['description' => $filialeNom, 'actif' => true],
+                );
+                $filialeId = $filiale->id;
+            }
+
             $departement = isset($mappedColumns['departement'])
                 ? $this->resolveDepartement(ProfilExcelImport::cellToString($row[$mappedColumns['departement']] ?? ''))
                 : null;
 
             $site = isset($mappedColumns['site'])
-                ? $this->resolveAgence(ProfilExcelImport::cellToString($row[$mappedColumns['site']] ?? ''), $filialeSenegal->id)
+                ? $this->resolveAgence(ProfilExcelImport::cellToString($row[$mappedColumns['site']] ?? ''), $filialeId)
                 : null;
 
+            $nPlus1Ref = $this->optionalCell($row, $mappedColumns, 'n_plus_1_matricule')
+                ?? $this->optionalCell($row, $mappedColumns, 'n_plus_1')
+                ?? '';
             [$nPlus1Id, $nPlus2Id, $n1Error] = $this->resolveNPlus1(
-                isset($mappedColumns['n_plus_1']) ? ProfilExcelImport::cellToString($row[$mappedColumns['n_plus_1']] ?? '') : '',
+                $nPlus1Ref,
                 $prenom,
                 $nom,
                 $matricule
             );
             if ($n1Error !== null) {
                 $errors[] = "Ligne {$line}: {$n1Error}";
+            }
+
+            $nPlus2Ref = $this->optionalCell($row, $mappedColumns, 'n_plus_2_matricule')
+                ?? $this->optionalCell($row, $mappedColumns, 'n_plus_2');
+            if ($nPlus2Ref !== null) {
+                [$nPlus2Resolu, , $n2Error] = $this->resolveNPlus1($nPlus2Ref, $prenom, $nom, $matricule);
+                if ($n2Error !== null) {
+                    $errors[] = "Ligne {$line}: N+2 — {$n2Error}";
+                } elseif ($nPlus2Resolu !== null) {
+                    $nPlus2Id = $nPlus2Resolu;
+                }
+            }
+
+            $responsableFonctionnelId = null;
+            $responsableRef = $this->optionalCell($row, $mappedColumns, 'responsable_fonctionnel_matricule')
+                ?? $this->optionalCell($row, $mappedColumns, 'responsable_fonctionnel');
+            if ($responsableRef !== null) {
+                [$responsableFonctionnelId, , $rfError] = $this->resolveNPlus1($responsableRef, $prenom, $nom, $matricule);
+                if ($rfError !== null) {
+                    $errors[] = "Ligne {$line}: Responsable fonctionnel — {$rfError}";
+                    $responsableFonctionnelId = null;
+                }
             }
 
             $attributes = [
@@ -186,8 +221,12 @@ class ProfilBulkImportService
                 'type_office' => $typeOffice,
                 'n_plus_1_id' => $nPlus1Id,
                 'n_plus_2_id' => $nPlus2Id,
-                'filiale_id' => $filialeSenegal->id,
+                'filiale_id' => $filialeId,
             ];
+
+            if ($responsableFonctionnelId !== null) {
+                $attributes['responsable_fonctionnel_id'] = $responsableFonctionnelId;
+            }
 
             $dateEntree = $this->optionalDate($row, $mappedColumns, 'date_entree');
             $dateSortie = $this->optionalDate($row, $mappedColumns, 'date_sortie');
@@ -212,9 +251,29 @@ class ProfilBulkImportService
                 'duree_contrat',
                 'anciennete',
                 'grade',
+                'poste_rec',
+                'niveau_rec',
+                'domaine_rec',
                 'h',
                 'numero_carte_assurance',
                 'motif_depart',
+                'direction',
+                'lieu_naissance',
+                'email_personnel',
+                'telephone_professionnel',
+                'adresse',
+                'pays',
+                'ville',
+                'mode_travail',
+                'code_poste',
+                'famille_metier',
+                'niveau',
+                'equipe',
+                'niveau_hierarchique',
+                'statut_professionnel',
+                'validation_essai',
+                'assureur',
+                'taux_couverture',
             ] as $textKey) {
                 $value = $this->optionalCell($row, $mappedColumns, $textKey);
                 if ($value !== null) {
@@ -227,7 +286,15 @@ class ProfilBulkImportService
                 $attributes['genre'] = $genre;
             }
 
-            foreach (['date_naissance', 'date_debut_contrat', 'date_fin_contrat', 'date_embauche'] as $dateKey) {
+            foreach ([
+                'date_naissance',
+                'date_debut_contrat',
+                'date_fin_contrat',
+                'date_embauche',
+                'date_debut_essai',
+                'date_fin_essai',
+                'date_derniere_affectation',
+            ] as $dateKey) {
                 $dateValue = $this->optionalDate($row, $mappedColumns, $dateKey);
                 if ($dateValue !== null) {
                     $attributes[$dateKey] = $dateValue;
@@ -242,8 +309,15 @@ class ProfilBulkImportService
             if ($enfants !== null) {
                 $attributes['nombre_enfants'] = $enfants;
             }
+            $supervises = $this->optionalInt($row, $mappedColumns, 'nombre_supervises');
+            if ($supervises !== null) {
+                $attributes['nombre_supervises'] = $supervises;
+            }
             if (isset($mappedColumns['dossier_a_jour'])) {
                 $attributes['dossier_a_jour'] = $this->optionalBool($row, $mappedColumns, 'dossier_a_jour');
+            }
+            if (isset($mappedColumns['adhesion_assurance'])) {
+                $attributes['adhesion_assurance'] = $this->optionalBool($row, $mappedColumns, 'adhesion_assurance');
             }
 
             // Type de contrat : uniquement si renseigné et reconnu (sinon laissé vide)
@@ -548,6 +622,10 @@ class ProfilBulkImportService
                     return null;
                 }
             }
+        }
+
+        if (preg_match('/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})$/', $raw, $m) === 1) {
+            return sprintf('%04d-%02d-%02d', (int) $m[3], (int) $m[2], (int) $m[1]);
         }
 
         try {

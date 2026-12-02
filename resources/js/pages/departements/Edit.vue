@@ -7,75 +7,48 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import InputError from '@/components/InputError.vue';
 import FormSection from '@/components/FormSection.vue';
-import { Code } from 'lucide-vue-next';
+import ProfilSearchSelect from '@/components/ProfilSearchSelect.vue';
 
-interface Props {
+interface DirectionOption {
+    id: number;
+    nom: string;
+}
+
+interface Profil {
+    id: number;
+    nom: string;
+    prenom: string;
+    matricule: string;
+}
+
+const props = defineProps<{
+    directions?: DirectionOption[];
+    profils: Profil[];
     departement: {
         id: number;
         nom: string;
+        direction_id?: number | null;
         description?: string;
         actif: boolean;
-        responsable_departement_id?: number;
-        responsable?: {
-            id: number;
-            nom: string;
-            prenom: string;
-            email?: string;
-            telephone?: string;
-            fonction?: string;
-        };
+        responsable_departement_id?: number | null;
     };
-}
-
-const props = defineProps<Props>();
+}>();
 
 const breadcrumbs: BreadcrumbItem[] = [
-    {
-        title: 'Départements',
-        href: '/departements',
-    },
-    {
-        title: 'Modifier le département',
-        href: '#',
-    },
+    { title: 'Départements', href: '/departements' },
+    { title: 'Modifier le département', href: '#' },
 ];
 
 const form = useForm({
     nom: props.departement.nom,
+    direction_id: props.departement.direction_id || null,
     description: props.departement.description || '',
-    actif: props.departement.actif ? 'actif' : 'inactif' as 'actif' | 'inactif',
-    // Informations du responsable
-    responsable_nom: props.departement.responsable?.nom || '',
-    responsable_prenom: props.departement.responsable?.prenom || '',
-    responsable_email: props.departement.responsable?.email || '',
-    responsable_telephone: props.departement.responsable?.telephone || '',
-    responsable_fonction: props.departement.responsable?.fonction || '',
+    actif: (props.departement.actif ? 'actif' : 'inactif') as 'actif' | 'inactif',
+    responsable_departement_id: props.departement.responsable_departement_id ?? null,
 });
 
-const formatTelephone = (event: Event) => {
-    const target = event.target as HTMLInputElement;
-    let value = target.value.replace(/\D/g, ''); // Supprimer tous les caractères non numériques
-    
-    // Si commence par 221, 00221 ou +221, les garder
-    if (value.startsWith('221')) {
-        value = '+221' + value.substring(3);
-    } else if (value.startsWith('00221')) {
-        value = '+221' + value.substring(5);
-    } else if (value.length > 0 && !value.startsWith('+')) {
-        // Si c'est un numéro local, ajouter +221
-        if (value.length === 9) {
-            value = '+221' + value;
-        }
-    }
-    
-    target.value = value;
-    form.responsable_telephone = value;
-};
-
 const submit = () => {
-    form.put(`/departements/${props.departement.id}`, {
-        preserveScroll: true,
-    });
+    form.put(`/departements/${props.departement.id}`, { preserveScroll: true });
 };
 </script>
 
@@ -84,121 +57,61 @@ const submit = () => {
 
     <AppLayout :breadcrumbs="breadcrumbs">
         <div class="flex flex-col gap-6 p-6">
-            <div class="flex items-center gap-2">
-                <h1 class="text-3xl font-bold text-gray-900">Modifier le département</h1>
-                <Code class="h-5 w-5 text-gray-500" />
-            </div>
+            <h1 class="text-2xl font-semibold tracking-tight text-[var(--fiche-ink)]">Modifier le département</h1>
 
-            <form @submit.prevent="submit" class="flex flex-col gap-6">
+            <form class="flex flex-col gap-6" @submit.prevent="submit">
                 <FormSection :columns="2">
                     <div>
-                        <Label for="nom" class="text-base font-medium text-gray-700">Nom du département *</Label>
-                        <Input
-                            id="nom"
-                            v-model="form.nom"
-                            type="text"
+                        <Label for="direction_id" class="text-base font-medium text-gray-700">Direction *</Label>
+                        <select
+                            id="direction_id"
+                            v-model="form.direction_id"
                             required
-                            class="mt-1.5 border-gray-300 focus-visible:border-gray-400"
-                        />
+                            class="mt-1.5 flex h-9 w-full rounded-md border border-gray-300 bg-white px-3 text-base text-gray-900"
+                        >
+                            <option :value="null">Sélectionner une direction</option>
+                            <option v-for="direction in props.directions || []" :key="direction.id" :value="direction.id">{{ direction.nom }}</option>
+                        </select>
+                        <InputError :message="form.errors.direction_id" />
+                    </div>
+                    <div>
+                        <Label for="nom" class="text-base font-medium text-gray-700">Nom du département *</Label>
+                        <Input id="nom" v-model="form.nom" type="text" required class="mt-1.5" />
                         <InputError :message="form.errors.nom" />
                     </div>
-
                     <div>
                         <Label for="actif" class="text-base font-medium text-gray-700">Statut</Label>
-                        <select
-                            id="actif"
-                            v-model="form.actif"
-                            class="mt-1.5 flex h-9 w-full rounded-md border border-gray-300 bg-white px-3 py-1 text-base text-gray-900 shadow-sm transition-[color,box-shadow] outline-none focus-visible:border-gray-400 focus-visible:ring-1 focus-visible:ring-gray-400"
-                        >
+                        <select id="actif" v-model="form.actif" class="mt-1.5 flex h-9 w-full rounded-md border border-gray-300 bg-white px-3 text-base text-gray-900">
                             <option value="actif">Actif</option>
                             <option value="inactif">Inactif</option>
                         </select>
                         <InputError :message="form.errors.actif" />
                     </div>
-
+                    <div class="col-span-2">
+                        <Label for="responsable" class="text-base font-medium text-gray-700">Responsable *</Label>
+                        <div class="mt-1.5">
+                            <ProfilSearchSelect
+                                id="responsable"
+                                v-model="form.responsable_departement_id"
+                                :profils="profils"
+                                :clear-option-label="false"
+                                placeholder="Rechercher le responsable…"
+                            />
+                        </div>
+                        <InputError :message="form.errors.responsable_departement_id" />
+                    </div>
                     <div class="col-span-2">
                         <Label for="description" class="text-base font-medium text-gray-700">Description</Label>
-                        <textarea
-                            id="description"
-                            v-model="form.description"
-                            rows="4"
-                            class="mt-1.5 flex w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-base text-gray-900 shadow-sm transition-[color,box-shadow] outline-none focus-visible:border-gray-400 focus-visible:ring-1 focus-visible:ring-gray-400"
-                        />
+                        <textarea id="description" v-model="form.description" rows="3" class="mt-1.5 flex w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-base text-gray-900" />
                         <InputError :message="form.errors.description" />
                     </div>
                 </FormSection>
 
-                <FormSection title="Informations du responsable" :columns="2" :show-code-icon="false">
-                    <div>
-                        <Label for="responsable_prenom" class="text-base font-medium text-gray-700">First Name</Label>
-                        <Input
-                            id="responsable_prenom"
-                            v-model="form.responsable_prenom"
-                            type="text"
-                            placeholder="John"
-                            class="mt-1.5 border-gray-300 focus-visible:border-gray-400"
-                        />
-                        <InputError :message="form.errors.responsable_prenom" />
-                    </div>
-                    <div>
-                        <Label for="responsable_nom" class="text-base font-medium text-gray-700">Last Name</Label>
-                        <Input
-                            id="responsable_nom"
-                            v-model="form.responsable_nom"
-                            type="text"
-                            placeholder="Doe"
-                            class="mt-1.5 border-gray-300 focus-visible:border-gray-400"
-                        />
-                        <InputError :message="form.errors.responsable_nom" />
-                    </div>
-                    <div>
-                        <Label for="responsable_fonction" class="text-base font-medium text-gray-700">Fonction</Label>
-                        <Input
-                            id="responsable_fonction"
-                            v-model="form.responsable_fonction"
-                            type="text"
-                            placeholder="Ex: Directeur"
-                            class="mt-1.5 border-gray-300 focus-visible:border-gray-400"
-                        />
-                        <InputError :message="form.errors.responsable_fonction" />
-                    </div>
-                    <div>
-                        <Label for="responsable_email" class="text-base font-medium text-gray-700">Email</Label>
-                        <Input
-                            id="responsable_email"
-                            v-model="form.responsable_email"
-                            type="email"
-                            placeholder="johndoe@email.com"
-                            class="mt-1.5 border-gray-300 focus-visible:border-gray-400"
-                        />
-                        <InputError :message="form.errors.responsable_email" />
-                    </div>
-                    <div>
-                        <Label for="responsable_telephone" class="text-base font-medium text-gray-700">Phone</Label>
-                        <Input
-                            id="responsable_telephone"
-                            v-model="form.responsable_telephone"
-                            type="tel"
-                            placeholder="+221 XX XXX XX XX"
-                            pattern="^(\+221|00221|221)?[0-9]{9}$"
-                            maxlength="20"
-                            class="mt-1.5 border-gray-300 focus-visible:border-gray-400"
-                            @input="formatTelephone"
-                        />
-                        <InputError :message="form.errors.responsable_telephone" />
-                    </div>
-                </FormSection>
-
                 <div class="flex justify-end gap-2">
-                    <Button type="button" variant="outline" @click="router.visit('/departements')">
-                        Annuler
-                    </Button>
-                    <Button type="submit" :disabled="form.processing">
-                        {{ form.processing ? 'Mise à jour...' : 'Mettre à jour' }}
-                    </Button>
+                    <Button type="button" variant="outline" @click="router.visit('/departements')">Annuler</Button>
+                    <Button type="submit" :disabled="form.processing">Mettre à jour</Button>
                 </div>
             </form>
         </div>
     </AppLayout>
 </template>
-

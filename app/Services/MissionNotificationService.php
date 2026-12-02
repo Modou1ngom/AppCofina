@@ -129,7 +129,7 @@ class MissionNotificationService
             Mission::STEP_ATTENTE_MD => self::utilisateursParRole('md'),
             Mission::STEP_ATTENTE_FACILITIES => self::utilisateursParRole('logistique')->merge(self::utilisateursParRole('facilities')),
             Mission::STEP_ATTENTE_RH, 'ATTENTE_RH_LOGISTIQUE' => self::utilisateursParRole('rh'),
-            Mission::STEP_ATTENTE_SIGNATURE_RRH => self::utilisateursParRole('responsable_rh'),
+            Mission::STEP_ATTENTE_SIGNATURE_RRH => self::utilisateursParRole('responsable_rh')->merge(self::utilisateursParRole('responsable-rh')),
             Mission::STEP_ATTENTE_FINANCE => self::utilisateursParRole('finance'),
             Mission::STEP_ATTENTE_RAPPORT => self::missionnairesUsers($mission),
             Mission::STEP_ATTENTE_VALIDATION_RAPPORT => collect([$mission->demandeur])->filter(),
@@ -242,7 +242,7 @@ class MissionNotificationService
         $pdfUrl = route('missions.pdf', $mission);
         $missionUrl = route('missions.show', $mission);
 
-        $rrhUsers = self::utilisateursParRole('responsable_rh');
+        $rrhUsers = self::utilisateursParRole('responsable_rh')->merge(self::utilisateursParRole('responsable-rh'));
 
         $numero = self::libelleNumeroMission($mission);
 

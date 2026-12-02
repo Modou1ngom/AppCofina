@@ -32,6 +32,25 @@ class ProfilExcelImportTest extends TestCase
         $this->assertSame(8, $mapped['type_contrat']);
     }
 
+    public function test_map_columns_from_extended_export_headings(): void
+    {
+        $header = (new \App\Exports\ProfilsExport)->headings();
+        $mapped = ProfilExcelImport::mapColumns($header);
+
+        $this->assertSame(array_search('Matricule', $header, true), $mapped['matricule']);
+        $this->assertSame(array_search('Direction', $header, true), $mapped['direction']);
+        $this->assertSame(array_search('Département', $header, true), $mapped['departement']);
+        $this->assertSame(array_search('Email professionnel', $header, true), $mapped['email']);
+        $this->assertSame(array_search('Email personnel', $header, true), $mapped['email_personnel']);
+        $this->assertSame(array_search('Pays', $header, true), $mapped['pays']);
+        $this->assertSame(array_search('Ville', $header, true), $mapped['ville']);
+        $this->assertSame(array_search('Mode de travail', $header, true), $mapped['mode_travail']);
+        $this->assertSame(array_search('Code poste', $header, true), $mapped['code_poste']);
+        $this->assertSame(array_search('N+1 (Matricule)', $header, true), $mapped['n_plus_1_matricule']);
+        $this->assertSame(array_search('Filiale', $header, true), $mapped['filiale']);
+        $this->assertArrayNotHasKey('login', $mapped);
+    }
+
     public function test_normalize_email_from_string(): void
     {
         $this->assertSame('jean.dupont@cofina.sn', ProfilExcelImport::normalizeEmail(' Jean.Dupont@cofina.sn '));

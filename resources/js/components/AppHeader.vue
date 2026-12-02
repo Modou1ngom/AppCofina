@@ -34,7 +34,7 @@ import { toUrl, urlIsActive } from '@/lib/utils';
 import { dashboard } from '@/routes';
 import type { BreadcrumbItem, NavItem } from '@/types';
 import { InertiaLinkProps, Link, usePage } from '@inertiajs/vue3';
-import { BookOpen, Folder, LayoutGrid, Menu, Search, Users, ShieldCheck, FileCheck, UserCog, Building2, MapPin, Building, Layers, Clock, Network } from 'lucide-vue-next';
+import { BookOpen, Boxes, Building, Building2, Clock, FileCheck, Folder, IdCard, Landmark, Layers, LayoutGrid, MapPin, Menu, Network, Search, ShieldCheck, UserCog, Users } from 'lucide-vue-next';
 import { computed } from 'vue';
 
 interface Props {
@@ -78,7 +78,7 @@ const mainNavItems = computed<NavItem[]>(() => {
                 icon: UserCog,
             },
             {
-                title: 'Enrolement staff',
+                title: 'Fiche staff 360°',
                 href: '/profils',
                 icon: Users,
             },
@@ -88,9 +88,19 @@ const mainNavItems = computed<NavItem[]>(() => {
                 icon: ShieldCheck,
             },
             {
+                title: 'Directions',
+                href: '/directions',
+                icon: Landmark,
+            },
+            {
                 title: 'Départements',
                 href: '/departements',
                 icon: Building2,
+            },
+            {
+                title: 'Services',
+                href: '/services',
+                icon: Boxes,
             },
             {
                 title: 'Agences',
@@ -125,7 +135,7 @@ const mainNavItems = computed<NavItem[]>(() => {
     else if (auth.value?.isRh) {
         items.push(
             {
-                    title: 'Enrolement staff',
+                    title: 'Fiche staff 360°',
                 href: '/profils',
                 icon: Users,
             },
@@ -189,6 +199,19 @@ const mainNavItems = computed<NavItem[]>(() => {
                 icon: Building,
             });
         }
+    }
+
+    if (auth.value?.profil?.id) {
+        items.splice(1, 0, {
+            title: 'Ma fiche',
+            href: `/profils/${auth.value.profil.id}`,
+            icon: IdCard,
+        });
+    }
+
+    const suiviSignature = items.findIndex((item) => item.title === 'Suivi signature');
+    if (suiviSignature !== -1) {
+        items.push(...items.splice(suiviSignature, 1));
     }
 
     return items;

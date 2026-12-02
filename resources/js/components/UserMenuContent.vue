@@ -1,16 +1,12 @@
 <script setup lang="ts">
-import UserInfo from '@/components/UserInfo.vue';
 import {
-    DropdownMenuGroup,
     DropdownMenuItem,
-    DropdownMenuLabel,
     DropdownMenuSeparator,
 } from '@/components/ui/dropdown-menu';
 import { logout } from '@/routes';
-import { edit } from '@/routes/profile';
 import type { User } from '@/types';
 import { Link, router } from '@inertiajs/vue3';
-import { LogOut, Settings } from 'lucide-vue-next';
+import { LogOut, Settings, UserRound } from 'lucide-vue-next';
 
 interface Props {
     user: User;
@@ -24,30 +20,28 @@ defineProps<Props>();
 </script>
 
 <template>
-    <DropdownMenuLabel class="p-0 font-normal">
-        <div class="flex items-center gap-2 px-1 py-1.5 text-left text-base">
-            <UserInfo :user="user" :show-email="true" />
-        </div>
-    </DropdownMenuLabel>
+    <DropdownMenuItem :as-child="true" class="focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#9f1239]">
+        <Link class="flex w-full items-center text-[#0F172A]" href="/settings/profile">
+            <UserRound class="mr-2 size-4 text-[#475569]" />
+            Mon profil
+        </Link>
+    </DropdownMenuItem>
+    <DropdownMenuItem :as-child="true" class="focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#9f1239]">
+        <Link class="flex w-full items-center text-[#0F172A]" href="/settings/appearance">
+            <Settings class="mr-2 size-4 text-[#475569]" />
+            Paramètres
+        </Link>
+    </DropdownMenuItem>
     <DropdownMenuSeparator />
-    <!--<DropdownMenuGroup>
-        <DropdownMenuItem :as-child="true">
-            <Link class="block w-full" :href="edit()" prefetch as="button">
-                <Settings class="mr-2 h-5 w-5" />
-                Paramètres
-            </Link>
-        </DropdownMenuItem>
-    </DropdownMenuGroup>-->
-    <DropdownMenuSeparator />
-    <DropdownMenuItem :as-child="true">
+    <DropdownMenuItem :as-child="true" class="focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#9f1239]">
         <Link
-            class="block w-full"
+            class="flex w-full items-center text-[#0F172A]"
             :href="logout()"
             @click="handleLogout"
             as="button"
             data-test="logout-button"
         >
-            <LogOut class="mr-2 h-5 w-5" />
+            <LogOut class="mr-2 size-4 text-[#475569]" />
             Déconnexion
         </Link>
     </DropdownMenuItem>

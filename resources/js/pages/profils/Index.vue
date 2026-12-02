@@ -1,15 +1,35 @@
 <script setup lang="ts">
-import { Head, Link, router } from '@inertiajs/vue3';
+import { Head, Link, router, usePage } from '@inertiajs/vue3';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { type BreadcrumbItem } from '@/types';
-import { Button } from '@/components/ui/button';
 import DataTable, { type Column } from '@/components/DataTable.vue';
-import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { getInitials } from '@/composables/useInitials';
 import { computed } from 'vue';
-import { Code, Eye, Pencil, Trash2, Filter, Upload, Download, ArrowLeftRight, UserMinus } from 'lucide-vue-next';
+import { Filter, Upload, Download, ShieldCheck, Plus, MoreHorizontal } from 'lucide-vue-next';
 import { Input } from '@/components/ui/input';
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { ref } from 'vue';
+
+const page = usePage();
+const peutGererPerformance = computed(() => {
+    const auth = page.props.auth as {
+        isAdmin?: boolean;
+        isResponsableRh?: boolean;
+        peutGererPerformance?: boolean;
+    } | undefined;
+
+    return Boolean(auth?.peutGererPerformance || auth?.isAdmin || auth?.isResponsableRh);
+});
+const peutDeleguerRemuneration = computed(() => {
+    const auth = page.props.auth as { isResponsableRh?: boolean } | undefined;
+
+    return Boolean(auth?.isResponsableRh);
+});
 
 interface Profil {
     id: number;
@@ -50,6 +70,13 @@ const filters = ref({
     site: '',
     type_contrat: '',
     search: '',
+    alerte: '',
+    categorie_rh: '',
+    sexe: '',
+    population_rh: '',
+    office: '',
+    nationalite_rh: '',
+    contrat_rh: '',
 });
 
 const applyFilters = () => {
@@ -63,14 +90,22 @@ const applyFilters = () => {
     router.visit(`/profils?${params.toString()}`, { preserveScroll: true });
 };
 
-const exportProfils = () => {
+const exportQuery = () => {
     const params = new URLSearchParams();
     Object.entries(filters.value).forEach(([key, value]) => {
         if (value) {
             params.set(key, value);
         }
     });
-    window.location.href = `/profils/export?${params.toString()}`;
+    return params.toString();
+};
+
+const exportProfils = () => {
+    window.location.href = `/profils/export?${exportQuery()}`;
+};
+
+const exportRevueAcces = () => {
+    window.location.href = `/profils/revue-acces/export?${exportQuery()}`;
 };
 
 // Initialiser les filtres depuis l'URL
@@ -82,10 +117,76 @@ const initializeFilters = () => {
     filters.value.site = urlParams.get('site') || '';
     filters.value.type_contrat = urlParams.get('type_contrat') || '';
     filters.value.search = urlParams.get('search') || '';
+    filters.value.alerte = urlParams.get('alerte') || '';
+    filters.value.categorie_rh = urlParams.get('categorie_rh') || '';
+    filters.value.sexe = urlParams.get('sexe') || '';
+    filters.value.population_rh = urlParams.get('population_rh') || '';
+    filters.value.office = urlParams.get('office') || '';
+    filters.value.nationalite_rh = urlParams.get('nationalite_rh') || '';
+    filters.value.contrat_rh = urlParams.get('contrat_rh') || '';
 };
 
 // Initialiser au chargement
 initializeFilters();
+
+const libellesAlerte: Record<string, string> = {
+    cdd: 'CDD arrivant à échéance sous 30 jours',
+    essai: 'Périodes d\'essai à confirmer',
+    incomplet: 'Profils incomplets ou documents manquants',
+    enrolement: 'Enrôlements en cours',
+    departs: 'Départs prévus',
+};
+
+const libelleFiltreTableau = computed(() => {
+    if (filters.value.alerte) {
+        return libellesAlerte[filters.value.alerte] || 'Filtre du tableau de bord';
+    }
+    if (filters.value.population_rh || filters.value.office) {
+        const base = filters.value.population_rh && filters.value.population_rh !== 'tous'
+            ? filters.value.population_rh
+            : 'Front / Back Office';
+        if (filters.value.office === 'front') {
+            return `${base} — Front Office`;
+        }
+        if (filters.value.office === 'back') {
+            return `${base} — Back Office`;
+        }
+        return base;
+    }
+    if (filters.value.nationalite_rh) {
+        return filters.value.nationalite_rh === 'tous'
+            ? 'Nationalité (CDI+CDD)'
+            : `Nationalité — ${filters.value.nationalite_rh}`;
+    }
+    if (filters.value.contrat_rh) {
+        return `Contrat — ${filters.value.contrat_rh}`;
+    }
+    const categorie = filters.value.categorie_rh || 'Effectif actif';
+    if (filters.value.sexe === 'f') {
+        return `${categorie} — Femmes`;
+    }
+    if (filters.value.sexe === 'h') {
+        return `${categorie} — Hommes`;
+    }
+    if (filters.value.sexe === 'nr') {
+        return `${categorie} — Genre non renseigné`;
+    }
+    if (filters.value.categorie_rh) {
+        return categorie;
+    }
+    return '';
+});
+
+const retirerAlerte = () => {
+    filters.value.alerte = '';
+    filters.value.categorie_rh = '';
+    filters.value.sexe = '';
+    filters.value.population_rh = '';
+    filters.value.office = '';
+    filters.value.nationalite_rh = '';
+    filters.value.contrat_rh = '';
+    applyFilters();
+};
 
 const currentPage = computed(() => props.profils.current_page || props.profils.meta?.current_page || 1);
 const totalItems = computed(() => props.profils.total || props.profils.meta?.total || 0);
@@ -132,29 +233,30 @@ const deleteProfil = (id: number) => {
     }
 };
 
-const getAvatarColor = (name: string) => {
-    const colors = [
-        'bg-purple-500',
-        'bg-blue-500',
-        'bg-green-500',
-        'bg-yellow-500',
-        'bg-pink-500',
-        'bg-indigo-500',
-        'bg-red-500',
-        'bg-teal-500',
+const champClass = 'flex h-10 w-full rounded-lg border border-[#E6EAF2] bg-[#F8FAFC] px-3 text-sm text-[#0F172A] outline-none transition-colors focus:border-[#93C5FD] focus:bg-white focus:ring-2 focus:ring-[#2563EB]/15';
+
+const teinte = (nom: string) => {
+    const teintes = [
+        'bg-[#EFF6FF] text-[#1D4ED8]',
+        'bg-[#F5F3FF] text-[#6D28D9]',
+        'bg-[#ECFDF5] text-[#047857]',
+        'bg-[#FFF7ED] text-[#C2410C]',
+        'bg-[#FDF2F8] text-[#BE185D]',
     ];
-    const index = name.charCodeAt(0) % colors.length;
-    return colors[index];
+    const somme = [...nom].reduce((total, lettre) => total + lettre.charCodeAt(0), 0);
+    return teintes[somme % teintes.length];
 };
+
+const boutonSecondaire = 'inline-flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-sm font-medium text-[#475569] transition-colors hover:bg-white hover:text-[#0F172A]';
 
 const getStatusBadge = (profil: { statut: string; pointage_statut?: string | null }) => {
     if (profil.pointage_statut === 'en_attente') {
-        return 'bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200';
+        return 'bg-amber-50 text-amber-700';
     }
     if (profil.statut === 'actif') {
-        return 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200';
+        return 'bg-emerald-50 text-emerald-700';
     }
-    return 'bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200';
+    return 'bg-slate-100 text-slate-600';
 };
 
 const getStatusLabel = (profil: { statut: string; pointage_statut?: string | null }) => {
@@ -167,33 +269,29 @@ const getStatusLabel = (profil: { statut: string; pointage_statut?: string | nul
 const columns: Column[] = [
     {
         key: 'name',
-        title: 'NAME',
+        title: 'Collaborateur',
         sortable: true,
     },
     {
         key: 'matricule',
-        title: 'MATRICULE',
+        title: 'Matricule',
         sortable: true,
     },
     {
         key: 'email',
-        title: 'EMAIL',
-    },
-    {
-        key: 'fonction',
-        title: 'FONCTION',
+        title: 'E-mail',
     },
     {
         key: 'departement',
-        title: 'DÉPARTEMENT',
+        title: 'Département',
     },
     {
         key: 'statut',
-        title: 'STATUS',
+        title: 'Statut',
     },
     {
         key: 'actions',
-        title: 'ACTIONS',
+        title: '',
     },
 ];
 
@@ -205,8 +303,8 @@ const tableData = computed(() => {
         name: `${profil.prenom} ${profil.nom}`,
         matricule: profil.matricule,
         email: profil.email || '—',
-        fonction: profil.fonction || '-',
-        departement: profil.departement || '-',
+        fonction: profil.fonction || '—',
+        departement: profil.departement || '—',
         statut: profil.statut,
         pointage_statut: profil.pointage_statut,
         profil: profil,
@@ -218,109 +316,98 @@ const tableData = computed(() => {
     <Head title="Profils" />
 
     <AppLayout :breadcrumbs="breadcrumbs">
-        <div class="flex flex-col gap-4 sm:gap-6 p-4 sm:p-6">
-            <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-                <div class="flex items-center gap-2">
-                    <h1 class="text-2xl sm:text-3xl font-bold text-gray-900">Liste des profils</h1>
-                    <Code class="h-4 w-4 sm:h-5 sm:w-5 text-gray-500" />
+        <div class="flex min-h-[calc(100vh-4.5rem)] flex-col gap-5 bg-[#F4F6FB] px-4 py-6 sm:px-6">
+            <div class="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+                <div>
+                    <h1 class="text-[1.75rem] font-bold tracking-tight text-[#0F172A]">Collaborateurs</h1>
+                    <p class="mt-1 text-sm text-[#64748B]">Recherchez un profil, puis ouvrez sa fiche.</p>
                 </div>
-                <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 sm:gap-3 w-full sm:w-auto">
-                    <Button
-                        @click="exportProfils"
-                        class="bg-purple-600 hover:bg-purple-700 w-full sm:w-auto"
-                    >
-                        <Download class="mr-2 h-4 w-4" />
-                        <span class="hidden sm:inline">Exporter Excel</span>
-                        <span class="sm:hidden">Exporter</span>
-                    </Button>
-                    <Button
-                        @click="router.visit('/profils/import')"
-                        class="bg-green-600 hover:bg-green-700 w-full sm:w-auto"
-                    >
-                        <Upload class="mr-2 h-4 w-4" />
-                        <span class="hidden sm:inline">Importer Excel</span>
-                        <span class="sm:hidden">Importer</span>
-                    </Button>
-                    <Link
-                        href="/profils/mouvements"
-                        class="inline-flex items-center justify-center rounded-md bg-slate-700 px-4 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:bg-slate-800 w-full sm:w-auto"
-                    >
-                        Mouvements RH
-                    </Link>
-                    <Link
-                        href="/profils/create"
-                        class="inline-flex items-center justify-center rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 w-full sm:w-auto"
-                    >
+                <div class="flex flex-wrap items-center gap-2">
+                    <p class="rounded-full bg-white px-3.5 py-1.5 text-sm font-semibold text-[#0F172A] ring-1 ring-[#E6EAF2]">
+                        {{ totalItems }} profil{{ totalItems > 1 ? 's' : '' }}
+                    </p>
+                    <Link href="/profils/create" class="inline-flex h-10 items-center gap-2 rounded-lg bg-[#2563EB] px-3.5 text-sm font-semibold text-white hover:bg-[#1D4ED8]">
+                        <Plus class="h-4 w-4" />
                         Créer un profil
                     </Link>
                 </div>
             </div>
+            <div class="flex flex-wrap gap-1">
+                <button type="button" :class="boutonSecondaire" @click="exportProfils">
+                    <Download class="h-4 w-4" />
+                    Exporter
+                </button>
+                <button type="button" :class="boutonSecondaire" title="Extrait matricule, identité, contrat, départ et e-mail pour la revue des accès" @click="exportRevueAcces">
+                    <ShieldCheck class="h-4 w-4" />
+                    Revue des accès
+                </button>
+                <button type="button" :class="boutonSecondaire" @click="router.visit('/profils/import')">
+                    <Upload class="h-4 w-4" />
+                    Importer
+                </button>
+                <button
+                    v-if="peutGererPerformance"
+                    type="button"
+                    :class="boutonSecondaire"
+                    @click="router.visit('/profils/performances/import')"
+                >
+                    <Upload class="h-4 w-4" />
+                    Performance
+                </button>
+                <Link
+                    v-if="peutDeleguerRemuneration"
+                    href="/profils/delegation-remuneration"
+                    :class="boutonSecondaire"
+                >
+                    Délégations RH
+                </Link>
+                <Link href="/profils/mouvements" :class="boutonSecondaire">
+                    Mouvements
+                </Link>
+            </div>
 
-            <!-- Section Filtres -->
-            <div class="rounded-lg border border-gray-200 bg-white p-4 sm:p-6">
-                <div class="mb-4 flex items-center gap-2">
-                    <Filter class="h-4 w-4 sm:h-5 sm:w-5 text-gray-500" />
-                    <h2 class="text-base font-semibold text-gray-700">Filtres</h2>
+            <p v-if="libelleFiltreTableau" class="flex flex-wrap items-center gap-3 text-[13px] leading-5 text-[#475569]">
+                <span>Liste filtrée : {{ libelleFiltreTableau }}</span>
+                <button type="button" class="font-medium text-[#1D4ED8] underline-offset-2 hover:underline" @click="retirerAlerte">
+                    Retirer le filtre
+                </button>
+            </p>
+
+            <section class="rounded-2xl border border-[#E6EAF2] bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+                <div class="mb-3 flex items-center gap-2">
+                    <Filter class="h-4 w-4 text-[#94A3B8]" />
+                    <h2 class="text-sm font-semibold text-[#0F172A]">Filtres</h2>
                 </div>
-                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
                     <div>
-                        <label class="mb-1.5 block text-base font-medium text-gray-700">Statut</label>
-                        <select
-                            v-model="filters.statut"
-                            class="flex h-9 w-full rounded-md border border-gray-300 bg-white px-3 py-1 text-base text-gray-900 shadow-sm transition-[color,box-shadow] outline-none focus-visible:border-gray-400 focus-visible:ring-1 focus-visible:ring-gray-400"
-                        >
+                        <label class="mb-1.5 block text-[13px] font-medium text-[#475569]">Statut</label>
+                        <select v-model="filters.statut" :class="champClass">
                             <option value="">Tous les statuts</option>
                             <option value="actif">Actif</option>
                             <option value="inactif">Inactif</option>
                         </select>
                     </div>
                     <div>
-                        <label class="mb-1.5 block text-base font-medium text-gray-700">Département</label>
-                        <select
-                            v-model="filters.departement"
-                            class="flex h-9 w-full rounded-md border border-gray-300 bg-white px-3 py-1 text-base text-gray-900 shadow-sm transition-[color,box-shadow] outline-none focus-visible:border-gray-400 focus-visible:ring-1 focus-visible:ring-gray-400"
-                        >
+                        <label class="mb-1.5 block text-[13px] font-medium text-[#475569]">Département</label>
+                        <select v-model="filters.departement" :class="champClass">
                             <option value="">Tous les départements</option>
-                            <option
-                                v-for="dept in props.departements || []"
-                                :key="dept.id"
-                                :value="dept.id"
-                            >
-                                {{ dept.nom }}
-                            </option>
+                            <option v-for="dept in props.departements || []" :key="dept.id" :value="dept.id">{{ dept.nom }}</option>
                         </select>
                     </div>
                     <div>
-                        <label class="mb-1.5 block text-base font-medium text-gray-700">Site/Agence</label>
-                        <select
-                            v-model="filters.site"
-                            class="flex h-9 w-full rounded-md border border-gray-300 bg-white px-3 py-1 text-base text-gray-900 shadow-sm transition-[color,box-shadow] outline-none focus-visible:border-gray-400 focus-visible:ring-1 focus-visible:ring-gray-400"
-                        >
+                        <label class="mb-1.5 block text-[13px] font-medium text-[#475569]">Service / Agence</label>
+                        <select v-model="filters.site" :class="champClass">
                             <option value="">Tous les sites</option>
-                            <option
-                                v-for="agence in props.agences || []"
-                                :key="agence.id"
-                                :value="agence.id"
-                            >
-                                {{ agence.nom }}
-                            </option>
+                            <option v-for="agence in props.agences || []" :key="agence.id" :value="agence.id">{{ agence.nom }}</option>
                         </select>
                     </div>
                     <div>
-                        <label class="mb-1.5 block text-base font-medium text-gray-700">Fonction</label>
-                        <Input
-                            v-model="filters.fonction"
-                            type="text"
-                            placeholder="Rechercher une fonction"
-                            class="border-gray-300 focus-visible:border-gray-400"
-                        />
+                        <label class="mb-1.5 block text-[13px] font-medium text-[#475569]">Fonction</label>
+                        <Input v-model="filters.fonction" type="text" placeholder="Rechercher une fonction" class="h-10 rounded-lg border-[#E6EAF2] bg-[#F8FAFC] shadow-none focus-visible:border-[#93C5FD] focus-visible:ring-[#2563EB]/15" />
                     </div>
                     <div>
-                        <label class="mb-1.5 block text-base font-medium text-gray-700">Type de contrat</label>
-                        <select
-                            v-model="filters.type_contrat"
-                            class="flex h-9 w-full rounded-md border border-gray-300 bg-white px-3 py-1 text-base text-gray-900 shadow-sm transition-[color,box-shadow] outline-none focus-visible:border-gray-400 focus-visible:ring-1 focus-visible:ring-gray-400"
-                        >
+                        <label class="mb-1.5 block text-[13px] font-medium text-[#475569]">Type de contrat</label>
+                        <select v-model="filters.type_contrat" :class="champClass">
                             <option value="">Tous les types</option>
                             <option value="CDI">CDI</option>
                             <option value="CDD">CDD</option>
@@ -329,25 +416,19 @@ const tableData = computed(() => {
                         </select>
                     </div>
                     <div>
-                        <label class="mb-1.5 block text-base font-medium text-gray-700">Recherche</label>
-                        <Input
-                            v-model="filters.search"
-                            type="text"
-                            placeholder="Nom, prénom, matricule, email"
-                            class="border-gray-300 focus-visible:border-gray-400"
-                            @keyup.enter="applyFilters"
-                        />
+                        <label class="mb-1.5 block text-[13px] font-medium text-[#475569]">Recherche</label>
+                        <Input v-model="filters.search" type="text" placeholder="Prénom, nom, matricule ou e-mail" class="h-10 rounded-lg border-[#E6EAF2] bg-[#F8FAFC] shadow-none focus-visible:border-[#93C5FD] focus-visible:ring-[#2563EB]/15" @keyup.enter="applyFilters" />
                     </div>
                 </div>
-                <div class="mt-4 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-                    <Button @click="applyFilters" class="bg-blue-600 hover:bg-blue-700 w-full sm:w-auto">
+                <div class="mt-4 flex flex-wrap gap-2">
+                    <button type="button" class="inline-flex h-10 items-center rounded-lg bg-[#2563EB] px-4 text-sm font-semibold text-white hover:bg-[#1D4ED8]" @click="applyFilters">
                         Appliquer les filtres
-                    </Button>
-                    <Button variant="outline" @click="() => { filters.statut = ''; filters.departement = ''; filters.fonction = ''; filters.site = ''; filters.type_contrat = ''; filters.search = ''; applyFilters(); }" class="border-gray-300 w-full sm:w-auto">
+                    </button>
+                    <button type="button" class="inline-flex h-10 items-center rounded-lg px-3 text-sm font-medium text-[#475569] hover:bg-[#F8FAFC]" @click="() => { filters.statut = ''; filters.departement = ''; filters.fonction = ''; filters.site = ''; filters.type_contrat = ''; filters.search = ''; applyFilters(); }">
                         Réinitialiser
-                    </Button>
+                    </button>
                 </div>
-            </div>
+            </section>
 
             <DataTable
                 :headers="columns"
@@ -355,35 +436,29 @@ const tableData = computed(() => {
                 :current-page="currentPage"
                 :items-per-page="perPage"
                 :total-items="totalItems"
-                show-select
+                :show-select="false"
+                :selectable="false"
                 @page-change="handlePageChange"
                 @items-per-page-change="handleItemsPerPageChange"
             >
                 <template #item.name="{ item }">
-                    <div class="flex items-center gap-3">
-                        <Avatar class="h-10 w-10">
-                            <AvatarImage :src="`https://ui-avatars.com/api/?name=${encodeURIComponent(item.name)}&background=random`" />
-                            <AvatarFallback :class="getAvatarColor(item.name)">
-                                {{ getInitials(item.name) }}
-                            </AvatarFallback>
-                        </Avatar>
-                        <div>
-                            <div class="font-medium text-gray-900">{{ item.name }}</div>
-                            <div class="text-xs text-gray-500">{{ item.fonction || 'Employé' }}</div>
-                        </div>
-                    </div>
+                    <Link :href="`/profils/${item.id}`" class="flex items-center gap-3">
+                        <span class="grid h-10 w-10 shrink-0 place-items-center rounded-full text-sm font-semibold" :class="teinte(item.name)">
+                            {{ getInitials(item.name) }}
+                        </span>
+                        <span class="min-w-0">
+                            <span class="block truncate font-semibold text-[#0F172A]">{{ item.name }}</span>
+                            <span class="block truncate text-xs text-[#64748B]">{{ item.fonction }}</span>
+                        </span>
+                    </Link>
                 </template>
 
                 <template #item.matricule="{ item }">
-                    <span class="text-gray-900">{{ item.matricule }}</span>
-                </template>
-
-                <template #item.fonction="{ item }">
-                    <span class="text-gray-900">{{ item.fonction }}</span>
+                    <span class="text-sm text-slate-700">{{ item.matricule }}</span>
                 </template>
 
                 <template #item.departement="{ item }">
-                    <span class="text-gray-900">{{ item.departement }}</span>
+                    <span class="text-sm text-slate-700">{{ item.departement }}</span>
                 </template>
 
                 <template #item.statut="{ item }">
@@ -398,45 +473,20 @@ const tableData = computed(() => {
                 </template>
 
                 <template #item.actions="{ item }">
-                    <div class="flex items-center gap-1">
-                        <Link
-                            :href="`/profils/${item.id}`"
-                            class="inline-flex items-center justify-center rounded-md p-2 text-gray-600 hover:bg-gray-100 hover:text-gray-900 transition-colors"
-                            title="Voir"
-                        >
-                            <Eye class="h-5 w-5" />
-                        </Link>
-                        <Link
-                            :href="`/profils/${item.id}/edit`"
-                            class="inline-flex items-center justify-center rounded-md p-2 text-gray-600 hover:bg-gray-100 hover:text-gray-900 transition-colors"
-                            title="Modifier"
-                        >
-                            <Pencil class="h-5 w-5" />
-                        </Link>
-                        <Link
-                            v-if="item.statut === 'actif'"
-                            :href="`/profils/mouvements/changement-poste?profil_id=${item.id}`"
-                            class="inline-flex items-center justify-center rounded-md p-2 text-blue-600 hover:bg-blue-50 hover:text-blue-700 transition-colors"
-                            title="Changement de poste"
-                        >
-                            <ArrowLeftRight class="h-5 w-5" />
-                        </Link>
-                        <Link
-                            v-if="item.statut === 'actif'"
-                            :href="`/profils/mouvements/depart?profil_id=${item.id}`"
-                            class="inline-flex items-center justify-center rounded-md p-2 text-orange-600 hover:bg-orange-50 hover:text-orange-700 transition-colors"
-                            title="Déclarer un départ"
-                        >
-                            <UserMinus class="h-5 w-5" />
-                        </Link>
-                        <button
-                            @click="deleteProfil(item.id)"
-                            class="inline-flex items-center justify-center rounded-md p-2 text-red-600 hover:bg-red-50 hover:text-red-700 transition-colors"
-                            title="Supprimer"
-                        >
-                            <Trash2 class="h-5 w-5" />
-                        </button>
-                    </div>
+                    <DropdownMenu>
+                        <DropdownMenuTrigger as-child>
+                            <button type="button" class="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#64748B] hover:bg-[#F8FAFC] hover:text-[#0F172A]" title="Actions">
+                                <MoreHorizontal class="h-4 w-4" />
+                            </button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" class="w-52">
+                            <DropdownMenuItem @click="router.visit(`/profils/${item.id}`)">Voir la fiche</DropdownMenuItem>
+                            <DropdownMenuItem @click="router.visit(`/profils/${item.id}/edit`)">Modifier</DropdownMenuItem>
+                            <DropdownMenuItem v-if="item.statut === 'actif'" @click="router.visit(`/profils/mouvements/changement-poste?profil_id=${item.id}`)">Changement de poste</DropdownMenuItem>
+                            <DropdownMenuItem v-if="item.statut === 'actif'" @click="router.visit(`/profils/mouvements/depart?profil_id=${item.id}`)">Déclarer un départ</DropdownMenuItem>
+                            <DropdownMenuItem variant="destructive" @click="deleteProfil(item.id)">Supprimer</DropdownMenuItem>
+                        </DropdownMenuContent>
+                    </DropdownMenu>
                 </template>
             </DataTable>
         </div>

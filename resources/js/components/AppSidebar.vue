@@ -1,23 +1,18 @@
 <script setup lang="ts">
-import NavFooter from '@/components/NavFooter.vue';
 import NavMain from '@/components/NavMain.vue';
-import NavUser from '@/components/NavUser.vue';
 import {
     Sidebar,
     SidebarContent,
     SidebarFooter,
     SidebarHeader,
-    SidebarMenu,
-    SidebarMenuButton,
-    SidebarMenuItem,
+    SidebarTrigger,
 } from '@/components/ui/sidebar';
 import { dashboard } from '@/routes';
 import { type NavItem } from '@/types';
 import { Link, router, usePage } from '@inertiajs/vue3';
-import { BookOpen, Briefcase, LayoutGrid, Users, ShieldCheck, FileCheck, Building2, MapPin, Building, UserCog, Layers, Server, Network, Wallet, ClipboardList } from 'lucide-vue-next';
+import { Boxes, Building, Building2, ClipboardList, FileCheck, IdCard, Landmark, Layers, LayoutGrid, MapPin, Network, Server, ShieldCheck, UserCog, Users, Wallet } from 'lucide-vue-next';
 import { computed } from 'vue';
 import { useBeneficiaryDialog } from '@/composables/useBeneficiaryDialog';
-import AppLogo from './AppLogo.vue';
 
 
 
@@ -31,13 +26,30 @@ const possedeRole = (slug: string) => {
 };
 
 const estRh = computed(() => Boolean(auth.value?.isRh) || possedeRole('rh'));
-const estResponsableRh = computed(() => Boolean(auth.value?.isResponsableRh) || possedeRole('responsable_rh'));
+const estResponsableRh = computed(() => Boolean(auth.value?.isResponsableRh) || possedeRole('responsable_rh') || possedeRole('responsable-rh'));
 const estFinance = computed(() => Boolean(auth.value?.isFinance) || possedeRole('finance'));
+
+const sousMenuFicheStaff = computed<NavItem[]>(() => {
+    const items: NavItem[] = [
+        { title: "Vue d'ensemble", href: '/dashboard' },
+        { title: 'Direction', href: '/directions' },
+        { title: 'Département', href: '/departements' },
+        { title: 'Service', href: '/services' },
+        { title: 'Agence', href: '/agences' },
+        { title: 'Liste des collaborateurs', href: '/profils' },
+    ];
+
+    if (estResponsableRh.value) {
+        items.push({ title: 'Délégations RH', href: '/profils/delegation-remuneration' });
+    }
+
+    return items;
+});
 
 const mainNavItems = computed<NavItem[]>(() => {
     const items: NavItem[] = [
         {
-            title: 'Tableau de matière',
+            title: 'Tableau de bord',
             href: dashboard(),
             icon: LayoutGrid,
         },
@@ -62,18 +74,9 @@ const mainNavItems = computed<NavItem[]>(() => {
                 ],
             },
             {
-                title: 'Enrolement staff',
+                title: 'Fiche staff 360°',
                 icon: Users,
-                items: [
-                      {
-                        title: 'Créer un nouvel enrolement',
-                        href: '/profils/create',
-                    },
-                    {
-                        title: 'Liste des enrolements',
-                        href: '/profils',
-                    },
-                ],
+                items: sousMenuFicheStaff.value,
             },
             {
                 title: 'Rôles',
@@ -81,9 +84,19 @@ const mainNavItems = computed<NavItem[]>(() => {
                 icon: ShieldCheck,
             },
             {
+                title: 'Directions',
+                href: '/directions',
+                icon: Landmark,
+            },
+            {
                 title: 'Départements',
                 href: '/departements',
                 icon: Building2,
+            },
+            {
+                title: 'Services',
+                href: '/services',
+                icon: Boxes,
             },
             {
                 title: 'Agences',
@@ -292,18 +305,9 @@ const mainNavItems = computed<NavItem[]>(() => {
     else if (auth.value?.isRh) {
         items.push(
             {
-                title: 'Enrolement staff',
+                title: 'Fiche staff 360°',
                 icon: Users,
-                items: [
-                      {
-                        title: 'Créer un nouvel enrolement',
-                        href: '/profils/create',
-                    },
-                    {
-                        title: 'Liste des enrolements',
-                        href: '/profils',
-                    },
-                ],
+                items: sousMenuFicheStaff.value,
             },
             {
                 title: 'Habilitations',
@@ -487,6 +491,17 @@ const mainNavItems = computed<NavItem[]>(() => {
         });
     }
 
+    // Le DRH consulte les dossiers staff, les directions et les départements.
+    if (estResponsableRh.value && !auth.value?.isAdmin) {
+        if (!items.some((item) => item.title === 'Fiche staff 360°')) {
+            items.splice(1, 0, {
+                title: 'Fiche staff 360°',
+                icon: Users,
+                items: sousMenuFicheStaff.value,
+            });
+        }
+    }
+
     // Collaborateur avec profil RH
     const collaborateurAvecProfil =
         (auth.value?.profil || auth.value?.sigStaffFiche?.exists) && !auth.value?.isAdmin && !auth.value?.isConformite;
@@ -520,7 +535,7 @@ const mainNavItems = computed<NavItem[]>(() => {
     }
     if (avancesItems.length) {
         items.push({
-            title: 'Avances sur salaire',
+            title: 'Avances',
             icon: Wallet,
             items: avancesItems,
         });
@@ -571,7 +586,7 @@ const mainNavItems = computed<NavItem[]>(() => {
 
     items.push({
         title: 'Missions',
-        icon: Briefcase,
+        icon: Building,
         items: missionSubItems,
     });
 
@@ -596,30 +611,106 @@ const mainNavItems = computed<NavItem[]>(() => {
         }
     }
 
+    if (auth.value?.profil?.id) {
+        items.splice(1, 0, {
+            title: 'Ma fiche',
+            href: `/profils/${auth.value.profil.id}`,
+            icon: IdCard,
+        });
+    }
+
     return items;
 });
 
+const ordreMenu = [
+    'Tableau de bord',
+    'Ma fiche',
+    'Fiche staff 360°',
+    'Habilitations',
+    'Avances',
+    'Missions',
+    'Suivi signature',
+    'Agences',
+    'Filiales',
+    'Espace IT',
+    'Enquête satisfaction IT',
+];
 
+const sectionsMenu = computed(() => {
+    const parTitre = new Map(mainNavItems.value.map((item) => [item.title, item]));
+    const items = ordreMenu.flatMap((nom) => {
+        if (nom === 'Agences') {
+            return [];
+        }
+        const item = parTitre.get(nom);
+        if (!item) {
+            return [];
+        }
+        return [item];
+    });
+
+    const sections = items.length > 0 ? [{ titre: 'Ressources humaines', items }] : [];
+
+    if (auth.value?.isExecuteurIt) {
+        sections.push({
+            titre: 'Administration',
+            items: [
+                { title: 'Utilisateurs', href: '/users', icon: UserCog },
+                { title: 'Rôles', href: '/roles', icon: ShieldCheck },
+                { title: 'Applications', href: '/applications', icon: Layers },
+                { title: 'Directions', href: '/directions?vue=administration', icon: Landmark },
+                { title: 'Départements', href: '/departements?vue=administration', icon: Building2 },
+                { title: 'Services', href: '/services?vue=administration', icon: Boxes },
+                { title: 'Agences', href: '/agences?vue=administration', icon: MapPin },
+            ],
+        });
+    }
+
+    return sections;
+});
 </script>
 
 <template>
-    <Sidebar collapsible="icon" variant="inset">
-        <SidebarHeader class="pb-4">
-            <SidebarMenu>
-                <SidebarMenuItem>
-                    <Link :href="dashboard()" class="flex items-center p-2">
-                        <AppLogo />
-                    </Link>
-                </SidebarMenuItem>
-            </SidebarMenu>
+    <Sidebar collapsible="icon" variant="sidebar" class="border-r border-[#E6E8EE] bg-white">
+        <SidebarTrigger class="absolute top-7 right-0 z-50 hidden translate-x-1/2 md:inline-flex" />
+        <SidebarHeader class="px-4 pt-5 pb-2">
+            <Link :href="dashboard()" class="block group-data-[collapsible=icon]:hidden">
+                <img src="/logo_Cofina.png" alt="COFINA, Compagnie Financière Africaine" class="h-12 w-auto max-w-[180px] object-contain object-left" />
+            </Link>
+            <Link :href="dashboard()" class="hidden size-8 group-data-[collapsible=icon]:block">
+                <img src="/logo1.png" alt="COFINA" class="size-8 object-contain" />
+            </Link>
         </SidebarHeader>
 
-        <SidebarContent class="pt-4">
-            <NavMain :items="mainNavItems" />
+        <SidebarContent class="bg-[#363C48]">
+            <NavMain :sections="sectionsMenu" />
         </SidebarContent>
 
-        <SidebarFooter>
-            <NavUser />
+        <SidebarFooter class="gap-0 bg-white p-0">
+            <div class="group-data-[collapsible=icon]:hidden">
+                <svg viewBox="0 0 320 36" preserveAspectRatio="none" class="block h-8 w-full" aria-hidden="true">
+                    <rect width="320" height="36" fill="#363C48" />
+                    <path d="M0 36C52 36 78 12 158 8H320V36H0Z" fill="#ffffff" />
+                </svg>
+                <div class="bg-white px-4 pt-1 pb-3">
+                    <p class="text-[17px] leading-[1.12] font-extrabold tracking-[-0.03em]">
+                        <span class="text-[#1A2030]">Ensemble,</span><br />
+                        <span class="text-[#C8102E]">construisons</span><br />
+                        <span class="text-[#1A2030]">notre performance</span>
+                    </p>
+                </div>
+                <div class="relative bg-white">
+                    <img
+                        src="/images/sidebar-equipe.png"
+                        alt=""
+                        class="block h-[148px] w-full object-cover object-[center_18%]"
+                    />
+                    <svg viewBox="0 0 320 52" preserveAspectRatio="none" class="absolute inset-x-0 bottom-0 h-12 w-full" aria-hidden="true">
+                        <path d="M0 30C78 6 128 4 176 18C230 34 274 22 320 8V52H0Z" fill="#E1062C" />
+                        <path d="M0 40C86 18 146 16 198 28C248 38 286 32 320 20V52H0Z" fill="#A30F2A" />
+                    </svg>
+                </div>
+            </div>
         </SidebarFooter>
     </Sidebar>
     <slot />

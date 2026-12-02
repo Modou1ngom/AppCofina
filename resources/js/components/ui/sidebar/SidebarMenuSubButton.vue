@@ -23,10 +23,8 @@ const props = withDefaults(defineProps<PrimitiveProps & {
     :data-size="size"
     :data-active="isActive"
     :class="cn(
-      'text-sidebar-foreground ring-sidebar-ring hover:bg-sidebar-accent hover:text-sidebar-accent-foreground active:bg-sidebar-accent active:text-sidebar-accent-foreground [&>svg]:text-sidebar-accent-foreground flex min-h-8 min-w-0 -translate-x-px items-center gap-2 rounded-md px-2 py-1.5 text-[13px] leading-snug outline-hidden focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 [&>span]:whitespace-normal [&>svg]:size-4 [&>svg]:shrink-0',
-      'data-[active=true]:bg-sidebar-accent data-[active=true]:text-sidebar-accent-foreground',
-      size === 'sm' && 'text-sm',
-      size === 'md' && 'text-base',
+      'relative flex min-h-0 min-w-0 items-center gap-2 rounded-none py-1.5 pr-3 pl-8 text-left text-[13px] font-medium leading-5 text-[#3A4150] transition-colors hover:bg-white/50 hover:text-[#1A2030] focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#A30F2A] disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 [&>span]:block [&>span]:min-w-0 [&>span]:truncate [&>span]:whitespace-nowrap [&>svg]:size-4 [&>svg]:shrink-0',
+      'data-[active=true]:bg-transparent data-[active=true]:font-semibold data-[active=true]:text-[#1A2030] data-[active=true]:shadow-none data-[active=true]:hover:bg-white/50',
       'group-data-[collapsible=icon]:hidden',
       props.class,
     )"
