@@ -64,7 +64,7 @@ class AgenceController extends Controller
 
         return Inertia::render('agences/Index', [
             'agences' => $agences,
-            'peutGerer' => ($user?->isExecuteurIt() ?? false) && $request->query('vue') === 'administration',
+            'peutGerer' => ($user?->peutAdministrerStructure() ?? false) && $request->query('vue') === 'administration',
         ]);
     }
 
@@ -149,7 +149,7 @@ class AgenceController extends Controller
                 $user,
                 (int) $request->input('annee', now()->year),
             ),
-            'peutModifier' => $user->isExecuteurIt(),
+            'peutModifier' => $user->peutAdministrerStructure(),
         ]);
     }
 

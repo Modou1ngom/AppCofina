@@ -12,6 +12,6 @@ class Controller extends BaseController
 
     protected function autoriserAdministration(): void
     {
-        abort_unless(auth()->user()?->isExecuteurIt(), 403);
+        abort_unless(auth()->user()?->peutAdministrerStructure(), 403);
     }
 }

@@ -3,7 +3,6 @@
 namespace App\Http\Controllers;
 
 use App\Models\Filiale;
-use App\Models\Profil;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Inertia\Inertia;
@@ -22,11 +21,10 @@ class FilialeController extends Controller
     {
         $this->ensureSuperAdmin();
 
-        $filiales = Filiale::orderBy('nom')->get();
-
-        $filiales->each(function ($filiale) {
-            $filiale->profils_count = Profil::where('site', $filiale->nom)->count();
-        });
+        $filiales = Filiale::query()
+            ->withCount(['profils', 'agences'])
+            ->orderBy('nom')
+            ->get();
 
         return Inertia::render('filiales/Index', [
             'filiales' => $filiales,
@@ -69,11 +67,25 @@ class FilialeController extends Controller
     /**
      * Display the specified resource.
      */
-    public function show(Filiale $filiale)
+    public function show(Request $request, Filiale $filiale)
     {
         $this->ensureSuperAdmin();
 
-        $profils = Profil::where('site', $filiale->nom)->get();
+        $filiale->loadCount(['profils', 'agences']);
+
+        $profils = $filiale->profils()
+            ->orderBy('nom')
+            ->orderBy('prenom')
+            ->paginate((int) $request->get('per_page', 15))
+            ->withQueryString()
+            ->through(fn ($profil) => [
+                'id' => $profil->id,
+                'prenom' => $profil->prenom,
+                'nom' => $profil->nom,
+                'matricule' => $profil->matricule,
+                'fonction' => $profil->fonction,
+                'site' => $profil->site,
+            ]);
 
         return Inertia::render('filiales/Show', [
             'filiale' => $filiale,
@@ -122,6 +134,11 @@ class FilialeController extends Controller
     public function destroy(Filiale $filiale)
     {
         $this->ensureSuperAdmin();
+
+        if ($filiale->estRattachee()) {
+            return redirect()->route('filiales.index')
+                ->with('error', 'Cette filiale ne peut pas être supprimée tant que des collaborateurs, agences, utilisateurs ou applications y sont rattachés.');
+        }
 
         $filiale->delete();
 

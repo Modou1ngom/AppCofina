@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import InputError from '@/components/InputError.vue';
 import ProfilSearchSelect from '@/components/ProfilSearchSelect.vue';
+import CompteUtilisateurSelect from '@/components/CompteUtilisateurSelect.vue';
 import { User, Mail, Phone, Globe, Building2, Briefcase, FileText, Users, ArrowLeft, ArrowRight, IdCard, Heart, Home, Wallet } from 'lucide-vue-next';
 import { useNiveauxOrganisation } from '@/composables/useNiveauxOrganisation';
 import { computed, watch, ref } from 'vue';
@@ -58,6 +59,7 @@ interface Props {
     userFilialeId?: number | null;
     isSuperAdmin?: boolean;
     etapes?: Etape[];
+    utilisateursDisponibles?: Array<{ id: number; name: string; email: string }>;
 }
 
 const props = defineProps<Props>();
@@ -242,6 +244,31 @@ const champsParEtape: Record<string, string[]> = {
 
 const selectedFiliale = ref<number | null>(
     props.userFilialeId && !props.isSuperAdmin ? props.userFilialeId : null
+);
+
+const utilisateursDisponibles = computed(() => props.utilisateursDisponibles ?? []);
+const compteUtilisateurId = ref<number | null>(null);
+
+watch(compteUtilisateurId, (id) => {
+    if (!id) {
+        return;
+    }
+
+    const compte = utilisateursDisponibles.value.find((utilisateur) => utilisateur.id === id);
+    if (compte) {
+        form.email = compte.email;
+    }
+});
+
+watch(
+    () => form.email,
+    (email) => {
+        const normalise = email.trim().toLowerCase();
+        const compte = utilisateursDisponibles.value.find(
+            (utilisateur) => utilisateur.email.trim().toLowerCase() === normalise,
+        );
+        compteUtilisateurId.value = compte?.id ?? null;
+    },
 );
 
 if (props.userFilialeId && !props.isSuperAdmin) {
@@ -642,13 +669,24 @@ const submit = () => {
                         </div>
                     </div>
                     <div class="grid grid-cols-1 gap-5 p-5 sm:grid-cols-2 sm:p-6">
+                        <div class="sm:col-span-2">
+                            <Label class="mb-1.5 block text-[13px] font-medium text-slate-700">Compte utilisateur existant</Label>
+                            <CompteUtilisateurSelect
+                                v-model="compteUtilisateurId"
+                                :utilisateurs="utilisateursDisponibles"
+                                input-class="h-11 rounded-xl border-slate-200"
+                            />
+                            <p class="mt-1.5 text-xs text-slate-500">
+                                Les comptes déjà créés restent visibles même s’ils ne sont pas encore rattachés à une fiche.
+                            </p>
+                        </div>
                         <div>
                             <Label for="email" class="mb-1.5 block text-[13px] font-medium text-slate-700">E-mail professionnel</Label>
                             <div class="relative">
                                 <Mail class="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
                                 <Input id="email" v-model="form.email" type="email" :class="[inputClass, 'pl-10']" placeholder="prenom.nom@cofinacorp.com" />
                             </div>
-                            <p class="mt-1.5 text-xs text-slate-500">Un compte de connexion est créé si l’adresse est renseignée.</p>
+                            <p class="mt-1.5 text-xs text-slate-500">Si l’adresse correspond à un compte existant, ce compte est rattaché à la fiche. Sinon, un compte de connexion est créé.</p>
                             <InputError :message="form.errors.email" />
                         </div>
                         <div>

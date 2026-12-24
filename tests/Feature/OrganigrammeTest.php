@@ -295,6 +295,22 @@ test('l administration des departements est reservee a lit', function () {
         );
 });
 
+test('le superadmin peut administrer les departements', function () {
+    $superAdmin = superAdminOrganigramme();
+
+    test()->withoutVite()->actingAs($superAdmin)->get(route('departements.index', ['vue' => 'administration']))
+        ->assertOk()
+        ->assertInertia(fn (Assert $page) => $page->where('peutGerer', true));
+    test()->withoutVite()->actingAs($superAdmin)->get(route('departements.create'))
+        ->assertOk();
+    test()->withoutVite()->actingAs($superAdmin)->get(route('directions.create'))
+        ->assertOk();
+    test()->withoutVite()->actingAs($superAdmin)->get(route('users.index'))
+        ->assertOk();
+    test()->withoutVite()->actingAs($superAdmin)->get(route('roles.index'))
+        ->assertOk();
+});
+
 test('un departement peut etre rattache a la direction generale', function () {
     test()->seed(RoleSeeder::class);
     $it = User::factory()->withoutTwoFactor()->create(['is_active' => true, 'must_change_password' => false]);

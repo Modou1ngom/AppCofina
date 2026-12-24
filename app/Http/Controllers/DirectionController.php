@@ -18,7 +18,7 @@ class DirectionController extends Controller
 {
     public function index(Request $request)
     {
-        $peutGerer = ($request->user()?->isExecuteurIt() ?? false) && $request->query('vue') === 'administration';
+        $peutGerer = ($request->user()?->peutAdministrerStructure() ?? false) && $request->query('vue') === 'administration';
         $perPage = (int) $request->get('per_page', 15);
         $directions = Direction::query()
             ->with('responsable:id,prenom,nom,matricule')
@@ -213,7 +213,7 @@ class DirectionController extends Controller
                 $user,
                 (int) $request->input('annee', now()->year),
             ),
-            'peutModifier' => $user->isExecuteurIt(),
+            'peutModifier' => $user->peutAdministrerStructure(),
         ]);
     }
 

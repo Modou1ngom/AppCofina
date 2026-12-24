@@ -91,6 +91,22 @@ class User extends Authenticatable
         return $this->hasOne(Profil::class, 'email', 'email');
     }
 
+    /**
+     * Comptes dont l’e-mail ne correspond à aucune fiche collaborateur.
+     *
+     * @param  \Illuminate\Database\Eloquent\Builder<self>  $query
+     * @return \Illuminate\Database\Eloquent\Builder<self>
+     */
+    public function scopeSansProfilCollaborateur($query)
+    {
+        return $query->whereNotExists(function ($sub) {
+            $sub->selectRaw('1')
+                ->from('profiles')
+                ->whereNotNull('profiles.email')
+                ->whereRaw('LOWER(TRIM(profiles.email)) = LOWER(TRIM(users.email))');
+        });
+    }
+
     public function manager()
     {
         return $this->belongsTo(self::class, 'manager_id');
@@ -517,6 +533,14 @@ class User extends Authenticatable
     public function peutGererProfils(): bool
     {
         return $this->isAdmin() || $this->isRh() || $this->isResponsableRh() || $this->isExecuteurIt();
+    }
+
+    /**
+     * Administration de la structure (directions, départements, services, agences).
+     */
+    public function peutAdministrerStructure(): bool
+    {
+        return $this->isSuperAdmin() || $this->isExecuteurIt();
     }
 
     /**

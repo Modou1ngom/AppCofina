@@ -29,7 +29,7 @@ class DepartementController extends Controller
 
         return Inertia::render('departements/Index', [
             'departements' => $departements,
-            'peutGerer' => ($request->user()?->isExecuteurIt() ?? false) && $request->query('vue') === 'administration',
+            'peutGerer' => ($request->user()?->peutAdministrerStructure() ?? false) && $request->query('vue') === 'administration',
         ]);
     }
 
@@ -88,7 +88,7 @@ class DepartementController extends Controller
                 $user,
                 (int) $request->input('annee', now()->year),
             ),
-            'peutModifier' => $user->isExecuteurIt(),
+            'peutModifier' => $user->peutAdministrerStructure(),
         ]);
     }
 

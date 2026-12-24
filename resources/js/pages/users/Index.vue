@@ -65,6 +65,7 @@ const filters = ref({
     agence: '',
     profil: '',
     activation: '',
+    rattachement: '',
     search: '',
 });
 
@@ -180,7 +181,7 @@ const tableData = computed(() => {
                 || user.agences.map(agence => agence.nom).join(', ')
             )
             : (user.profil?.site || '-'),
-        profil: user.profil ? `${user.profil.prenom} ${user.profil.nom}` : 'Metier',
+        profil: user.profil ? `${user.profil.prenom} ${user.profil.nom}` : 'Sans profil',
         is_active: user.is_active,
         user: user,
     }));
@@ -211,6 +212,7 @@ const initializeFilters = () => {
     filters.value.agence = urlParams.get('agence') || '';
     filters.value.profil = urlParams.get('profil') || '';
     filters.value.activation = urlParams.get('activation') || '';
+    filters.value.rattachement = urlParams.get('rattachement') || '';
     filters.value.search = urlParams.get('search') || '';
 };
 
@@ -364,6 +366,17 @@ const handleSort = (column: string, direction: 'asc' | 'desc') => {
                             <option value="0">Désactivé</option>
                         </select>
                     </div>
+                    <div>
+                        <label class="mb-1.5 block text-base font-medium text-gray-700">Rattachement</label>
+                        <select
+                            v-model="filters.rattachement"
+                            class="flex h-9 w-full rounded-md border border-gray-300 bg-white px-3 py-1 text-base text-gray-900 shadow-sm transition-[color,box-shadow] outline-none focus-visible:border-gray-400 focus-visible:ring-1 focus-visible:ring-gray-400"
+                        >
+                            <option value="">Tous</option>
+                            <option value="sans_profil">Sans profil</option>
+                            <option value="avec_profil">Avec profil</option>
+                        </select>
+                    </div>
                 </div>
                 <div class="mt-4 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
                     <Input
@@ -377,7 +390,7 @@ const handleSort = (column: string, direction: 'asc' | 'desc') => {
                         <Button @click="applyFilters" class="bg-[#9F1239] hover:bg-[#881337] w-full sm:w-auto">
                             Appliquer les filtres
                         </Button>
-                        <Button variant="outline" @click="() => { filters.environnement = ''; filters.departement = ''; filters.role = ''; filters.agence = ''; filters.profil = ''; filters.activation = ''; filters.search = ''; applyFilters(); }" class="border-gray-300 w-full sm:w-auto">
+                        <Button variant="outline" @click="() => { filters.environnement = ''; filters.departement = ''; filters.role = ''; filters.agence = ''; filters.profil = ''; filters.activation = ''; filters.rattachement = ''; filters.search = ''; applyFilters(); }" class="border-gray-300 w-full sm:w-auto">
                             Réinitialiser
                         </Button>
                     </div>

@@ -26,7 +26,7 @@ class ServiceController extends Controller
 
         return Inertia::render('services/Index', [
             'services' => $services,
-            'peutGerer' => ($request->user()?->isExecuteurIt() ?? false) && $request->query('vue') === 'administration',
+            'peutGerer' => ($request->user()?->peutAdministrerStructure() ?? false) && $request->query('vue') === 'administration',
         ]);
     }
 
@@ -77,7 +77,7 @@ class ServiceController extends Controller
                 $user,
                 (int) $request->input('annee', now()->year),
             ),
-            'peutModifier' => $user->isExecuteurIt(),
+            'peutModifier' => $user->peutAdministrerStructure(),
         ]);
     }
 

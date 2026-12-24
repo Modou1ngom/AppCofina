@@ -661,7 +661,7 @@ const sectionsMenu = computed(() => {
 
     const sections = items.length > 0 ? [{ titre: 'Ressources humaines', items }] : [];
 
-    if (auth.value?.isExecuteurIt) {
+    if (auth.value?.isAdmin || auth.value?.isSuperAdmin || auth.value?.isExecuteurIt) {
         sections.push({
             titre: 'Administration',
             items: [

@@ -185,6 +185,7 @@ class ProfilController extends Controller
             'userFilialeId' => $userFilialeId,
             'isSuperAdmin' => $isSuperAdmin,
             'etapes' => StaffDossierEtapes::pourCreation($user),
+            'utilisateursDisponibles' => $this->utilisateursDisponiblesPourRattachement($user),
         ]);
     }
 
@@ -557,6 +558,37 @@ class ProfilController extends Controller
     }
 
     /**
+     * Comptes visibles non encore liés à une fiche, plus le compte déjà lié au profil édité.
+     *
+     * @return list<array{id: int, name: string, email: string}>
+     */
+    private function utilisateursDisponiblesPourRattachement(?User $user, ?Profil $profil = null): array
+    {
+        $query = User::query()->orderBy('name')->orderBy('email');
+        $user?->applyUserVisibilityScope($query);
+
+        $emailProfil = strtolower(trim((string) ($profil?->email ?? '')));
+
+        $query->where(function ($q) use ($emailProfil) {
+            $q->sansProfilCollaborateur();
+
+            if ($emailProfil !== '') {
+                $q->orWhereRaw('LOWER(TRIM(users.email)) = ?', [$emailProfil]);
+            }
+        });
+
+        return $query
+            ->get(['id', 'name', 'email'])
+            ->map(fn (User $compte) => [
+                'id' => (int) $compte->id,
+                'name' => (string) $compte->name,
+                'email' => (string) $compte->email,
+            ])
+            ->values()
+            ->all();
+    }
+
+    /**
      * Compte User lié au profil (même e-mail).
      *
      * @return array{id: int, email: string, name: string}|null
@@ -623,6 +655,7 @@ class ProfilController extends Controller
             'directions' => $this->directionsConnues(),
             'filiales' => $filiales,
             'fonctions' => $this->fonctionOptions($profil->fonction),
+            'utilisateursDisponibles' => $this->utilisateursDisponiblesPourRattachement($user, $profil),
         ]);
     }
 

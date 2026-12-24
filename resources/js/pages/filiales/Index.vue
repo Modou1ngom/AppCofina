@@ -4,11 +4,10 @@ import AppLayout from '@/layouts/AppLayout.vue';
 import { type BreadcrumbItem } from '@/types';
 import { Button } from '@/components/ui/button';
 import DataTable, { type Column } from '@/components/DataTable.vue';
-import { Code, Eye, Pencil, Trash2 } from 'lucide-vue-next';
+import { Eye, Pencil, Trash2 } from 'lucide-vue-next';
 import { computed } from 'vue';
 
 import { useAppDialog } from '@/composables/useAppDialog';
-
 
 const { confirmer: confirmerDialogue } = useAppDialog();
 
@@ -18,6 +17,7 @@ interface Filiale {
     description?: string;
     actif: boolean;
     profils_count?: number;
+    agences_count?: number;
 }
 
 interface Props {
@@ -40,20 +40,30 @@ const getStatusLabel = (actif: boolean) => {
 const columns: Column[] = [
     {
         key: 'nom',
-        title: 'NAME',
+        title: 'Filiale',
         sortable: true,
     },
     {
         key: 'description',
-        title: 'DESCRIPTION',
+        title: 'Description',
+    },
+    {
+        key: 'profils_count',
+        title: 'Collaborateurs',
+        sortable: true,
+    },
+    {
+        key: 'agences_count',
+        title: 'Agences',
+        sortable: true,
     },
     {
         key: 'actif',
-        title: 'STATUS',
+        title: 'Statut',
     },
     {
         key: 'actions',
-        title: 'ACTIONS',
+        title: 'Actions',
     },
 ];
 
@@ -62,6 +72,8 @@ const tableData = computed(() => {
         id: filiale.id,
         nom: filiale.nom,
         description: filiale.description || '-',
+        profils_count: filiale.profils_count ?? 0,
+        agences_count: filiale.agences_count ?? 0,
         actif: filiale.actif,
         filiale: filiale,
     }));
@@ -87,10 +99,7 @@ const deleteFiliale = async (id: number) => {
     <AppLayout :breadcrumbs="breadcrumbs">
         <div class="flex flex-col gap-6 p-6">
             <div class="flex items-center justify-between">
-                <div class="flex items-center gap-2">
-                    <h1 class="text-3xl font-bold text-gray-900">Liste des filiales</h1>
-                    <Code class="h-5 w-5 text-gray-500" />
-                </div>
+                <h1 class="text-3xl font-bold text-gray-900">Liste des filiales</h1>
                 <Link href="/filiales/create">
                     <Button>Nouvelle filiale</Button>
                 </Link>
@@ -100,16 +109,26 @@ const deleteFiliale = async (id: number) => {
                 :headers="columns"
                 :items="tableData"
                 :current-page="1"
-                :items-per-page="5"
+                :items-per-page="15"
                 :total-items="tableData.length"
                 show-select
             >
                 <template #item.nom="{ item }">
-                    <span class="text-gray-900 font-medium">{{ item.nom }}</span>
+                    <Link :href="`/filiales/${item.id}`" class="font-medium text-gray-900 hover:text-[#1D4ED8]">
+                        {{ item.nom }}
+                    </Link>
                 </template>
 
                 <template #item.description="{ item }">
                     <span class="text-gray-900">{{ item.description }}</span>
+                </template>
+
+                <template #item.profils_count="{ item }">
+                    <span class="text-gray-900">{{ item.profils_count }}</span>
+                </template>
+
+                <template #item.agences_count="{ item }">
+                    <span class="text-gray-900">{{ item.agences_count }}</span>
                 </template>
 
                 <template #item.actif="{ item }">
@@ -152,4 +171,3 @@ const deleteFiliale = async (id: number) => {
         </div>
     </AppLayout>
 </template>
-

@@ -8,6 +8,7 @@ import { Label } from '@/components/ui/label';
 import { Checkbox } from '@/components/ui/checkbox';
 import InputError from '@/components/InputError.vue';
 import ProfilSearchSelect from '@/components/ProfilSearchSelect.vue';
+import CompteUtilisateurSelect from '@/components/CompteUtilisateurSelect.vue';
 import ProfilSignatureSelector from '@/components/ProfilSignatureSelector.vue';
 import { User, Mail, Phone, Building2, Briefcase, FileText, ArrowLeft, IdCard, PenLine } from 'lucide-vue-next';
 import { useNiveauxOrganisation } from '@/composables/useNiveauxOrganisation';
@@ -129,6 +130,7 @@ interface Props {
     directions?: string[];
     filiales?: Filiale[];
     fonctions?: string[];
+    utilisateursDisponibles?: Array<{ id: number; name: string; email: string }>;
 }
 
 const props = defineProps<Props>();
@@ -264,6 +266,35 @@ const form = useForm({
 const availableProfils = computed(() => {
     return props.profils.filter(p => p.id !== props.profil.id);
 });
+
+const utilisateursDisponibles = computed(() => props.utilisateursDisponibles ?? []);
+const compteUtilisateurId = ref<number | null>(
+    utilisateursDisponibles.value.find(
+        (utilisateur) => utilisateur.email.trim().toLowerCase() === (props.profil.email || '').trim().toLowerCase(),
+    )?.id ?? null,
+);
+
+watch(compteUtilisateurId, (id) => {
+    if (!id) {
+        return;
+    }
+
+    const compte = utilisateursDisponibles.value.find((utilisateur) => utilisateur.id === id);
+    if (compte) {
+        form.email = compte.email;
+    }
+});
+
+watch(
+    () => form.email,
+    (email) => {
+        const normalise = String(email || '').trim().toLowerCase();
+        const compte = utilisateursDisponibles.value.find(
+            (utilisateur) => utilisateur.email.trim().toLowerCase() === normalise,
+        );
+        compteUtilisateurId.value = compte?.id ?? null;
+    },
+);
 
 const { directions, departementsFiltres, agencesFiltrees } = useNiveauxOrganisation(
     form,
@@ -668,6 +699,17 @@ const submit = () => {
                             </div>
                         </div>
                         <div class="grid grid-cols-1 gap-5 p-5 sm:grid-cols-2 sm:p-6">
+                            <div class="sm:col-span-2">
+                                <Label class="mb-1.5 block text-[13px] font-medium text-slate-700">Compte utilisateur existant</Label>
+                                <CompteUtilisateurSelect
+                                    v-model="compteUtilisateurId"
+                                    :utilisateurs="utilisateursDisponibles"
+                                    input-class="h-11 rounded-xl border-slate-200"
+                                />
+                                <p class="mt-1.5 text-xs text-slate-500">
+                                    Sélectionnez un compte déjà créé pour le rattacher à cette fiche, même s’il n’avait pas encore de profil.
+                                </p>
+                            </div>
                             <div>
                                 <Label for="email" class="mb-1.5 block text-[13px] font-medium text-slate-700">E-mail professionnel</Label>
                                 <div class="relative">

@@ -4,6 +4,8 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Filiale extends Model
 {
@@ -12,34 +14,38 @@ class Filiale extends Model
     protected $fillable = [
         'nom',
         'description',
-        'actif'
+        'actif',
     ];
 
     protected $casts = [
         'actif' => 'boolean',
     ];
 
-    /**
-     * Relation avec les profils (basée sur le nom de la filiale)
-     */
-    public function profils()
+    public function profils(): HasMany
     {
-        return Profil::where('site', $this->nom);
+        return $this->hasMany(Profil::class, 'filiale_id');
     }
 
-    /**
-     * Relation avec les agences
-     */
-    public function agences()
+    public function agences(): HasMany
     {
         return $this->hasMany(Agence::class, 'filiale_id');
     }
 
-    /**
-     * Relation avec les utilisateurs (many-to-many)
-     */
-    public function users()
+    public function users(): BelongsToMany
     {
         return $this->belongsToMany(User::class, 'user_filiale', 'filiale_id', 'user_id');
+    }
+
+    public function applications(): HasMany
+    {
+        return $this->hasMany(Application::class, 'filiale_id');
+    }
+
+    public function estRattachee(): bool
+    {
+        return $this->profils()->exists()
+            || $this->agences()->exists()
+            || $this->users()->exists()
+            || $this->applications()->exists();
     }
 }

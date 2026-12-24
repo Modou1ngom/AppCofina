@@ -51,6 +51,17 @@ class UserController extends Controller
             $query->where('is_active', (bool) $request->activation);
         }
 
+        if ($request->get('rattachement') === 'sans_profil') {
+            $query->sansProfilCollaborateur();
+        } elseif ($request->get('rattachement') === 'avec_profil') {
+            $query->whereExists(function ($sub) {
+                $sub->selectRaw('1')
+                    ->from('profiles')
+                    ->whereNotNull('profiles.email')
+                    ->whereRaw('LOWER(TRIM(profiles.email)) = LOWER(TRIM(users.email))');
+            });
+        }
+
         // Filtre par rôle
         if ($request->has('role') && $request->role) {
             $query->whereHas('roles', function ($q) use ($request) {
