@@ -71,7 +71,7 @@ const badgeClass = (step: string) => ({
                         </div>
                     </div>
 
-                    <div :class="[missionTableWrap, 'overflow-hidden']">
+                    <div :class="[missionTableWrap]">
                         <MissionNumeroSearch :filtre-numero="filtreNumero" />
                         <table class="w-full min-w-[720px] text-sm">
                             <thead :class="missionTableHead">

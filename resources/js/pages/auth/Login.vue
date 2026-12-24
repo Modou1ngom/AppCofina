@@ -6,14 +6,12 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import AuthBase from '@/layouts/AuthLayout.vue';
-import { register } from '@/routes';
-import { Link } from '@inertiajs/vue3';
 import { store } from '@/routes/login';
 import { request } from '@/routes/password';
 import { Form, Head } from '@inertiajs/vue3';
-import { LoaderCircle, Mail, Lock, AlertCircle, CheckCircle2 } from 'lucide-vue-next';
+import { AlertCircle, ArrowRight, CheckCircle2, LoaderCircle, Lock, Mail } from 'lucide-vue-next';
 
-const props = defineProps<{
+defineProps<{
     status?: string;
     canResetPassword: boolean;
     canRegister: boolean;
@@ -22,27 +20,28 @@ const props = defineProps<{
 </script>
 
 <template>
-    <AuthBase>
-        <Head title="Connexion - COFINA Habilitations" />
+    <AuthBase
+        title="Bienvenue"
+        description="Saisissez vos identifiants pour accéder à votre espace de gestion COFINA."
+    >
+        <Head title="Connexion - COFINA" />
 
-        <!-- Message de succès -->
         <div
             v-if="status"
-            class="mb-6 flex items-center gap-3 rounded-lg bg-green-500/90 backdrop-blur-sm p-4 text-sm text-white shadow-lg"
+            class="mb-5 flex items-center gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 p-3.5 text-sm text-emerald-900"
         >
-            <CheckCircle2 class="h-5 w-5 flex-shrink-0 text-white" />
+            <CheckCircle2 class="h-5 w-5 shrink-0 text-emerald-600" />
             <p class="font-medium">{{ status }}</p>
         </div>
 
-        <!-- Message d'erreur -->
         <div
-            v-if="props.error"
-            class="mb-6 flex items-start gap-3 rounded-lg bg-red-500/90 backdrop-blur-sm p-4 text-sm text-white shadow-lg"
+            v-if="error"
+            class="mb-5 flex items-start gap-3 rounded-2xl border border-red-200 bg-red-50 p-3.5 text-sm text-red-900"
         >
-            <AlertCircle class="h-5 w-5 flex-shrink-0 text-white mt-0.5" />
-            <div class="flex-1">
-                <p class="font-semibold mb-1">Accès refusé</p>
-                <p class="text-xs leading-relaxed text-white/90">{{ props.error }}</p>
+            <AlertCircle class="mt-0.5 h-5 w-5 shrink-0 text-red-600" />
+            <div class="min-w-0 flex-1">
+                <p class="font-semibold">Accès refusé</p>
+                <p class="mt-0.5 text-[13px] leading-relaxed text-red-800/90">{{ error }}</p>
             </div>
         </div>
 
@@ -52,10 +51,10 @@ const props = defineProps<{
             v-slot="{ errors, processing }"
             class="flex flex-col gap-5"
         >
-            <!-- Champ Email -->
             <div class="grid gap-2">
-                <div class="relative">
-                    <Mail class="absolute left-3.5 top-1/2 h-5 w-5 -translate-y-1/2 text-gray-500 z-10" />
+                <Label for="email" class="text-[13px] font-semibold text-[#44403C]">Adresse e-mail</Label>
+                <div class="group relative">
+                    <Mail class="pointer-events-none absolute top-1/2 left-3.5 z-10 h-4 w-4 -translate-y-1/2 text-[#A8A29E] transition group-focus-within:text-[#9F1239]" />
                     <Input
                         id="email"
                         type="email"
@@ -64,20 +63,30 @@ const props = defineProps<{
                         autofocus
                         :tabindex="1"
                         autocomplete="email"
-                        placeholder="Adresse email"
+                        placeholder="prenom.nom@cofina.sn"
                         :class="[
-                            'pl-11 h-12 bg-white border-gray-300 rounded-lg transition-all duration-200 focus-visible:border-gray-500 focus-visible:ring-2 focus-visible:ring-gray-500/20',
-                            errors.email ? 'border-red-500 focus-visible:border-red-500 focus-visible:ring-red-500/20' : ''
+                            'h-12 rounded-2xl border-[#E7E5E4] bg-white pl-11 text-[#1C1917] shadow-[inset_0_1px_2px_rgba(28,25,23,0.03)] transition focus-visible:border-[#9F1239] focus-visible:bg-white focus-visible:ring-2 focus-visible:ring-[#9F1239]/12',
+                            errors.email ? 'border-red-400 focus-visible:border-red-500 focus-visible:ring-red-500/20' : '',
                         ]"
                     />
                 </div>
-                <InputError :message="errors.email" class="text-red-200" />
+                <InputError :message="errors.email" />
             </div>
 
-            <!-- Champ Mot de passe -->
             <div class="grid gap-2">
-                <div class="relative">
-                    <Lock class="absolute left-3.5 top-1/2 h-5 w-5 -translate-y-1/2 text-gray-500 z-10" />
+                <div class="flex items-center justify-between gap-3">
+                    <Label for="password" class="text-[13px] font-semibold text-[#44403C]">Mot de passe</Label>
+                    <TextLink
+                        v-if="canResetPassword"
+                        :href="request()"
+                        class="text-[13px] font-semibold text-[#9F1239] hover:text-[#881337] hover:underline"
+                        :tabindex="5"
+                    >
+                        Mot de passe oublié ?
+                    </TextLink>
+                </div>
+                <div class="group relative">
+                    <Lock class="pointer-events-none absolute top-1/2 left-3.5 z-10 h-4 w-4 -translate-y-1/2 text-[#A8A29E] transition group-focus-within:text-[#9F1239]" />
                     <Input
                         id="password"
                         type="password"
@@ -85,48 +94,40 @@ const props = defineProps<{
                         required
                         :tabindex="2"
                         autocomplete="current-password"
-                        placeholder="Mot de passe"
+                        placeholder="••••••••"
                         :class="[
-                            'pl-11 h-12 bg-white border-gray-300 rounded-lg transition-all duration-200 focus-visible:border-gray-500 focus-visible:ring-2 focus-visible:ring-gray-500/20',
-                            errors.password ? 'border-red-500 focus-visible:border-red-500 focus-visible:ring-red-500/20' : ''
+                            'h-12 rounded-2xl border-[#E7E5E4] bg-white pl-11 text-[#1C1917] shadow-[inset_0_1px_2px_rgba(28,25,23,0.03)] transition focus-visible:border-[#9F1239] focus-visible:bg-white focus-visible:ring-2 focus-visible:ring-[#9F1239]/12',
+                            errors.password ? 'border-red-400 focus-visible:border-red-500 focus-visible:ring-red-500/20' : '',
                         ]"
                     />
                 </div>
-                <InputError :message="errors.password" class="text-red-200" />
+                <InputError :message="errors.password" />
             </div>
 
-            <!-- Se souvenir de moi et Mot de passe oublié -->
-            <div class="flex items-center justify-between">
-                <Label for="remember" class="flex cursor-pointer items-center gap-2 text-sm text-white">
-                    <Checkbox id="remember" name="remember" :tabindex="3" class="border-white/50 data-[state=checked]:bg-white data-[state=checked]:border-white" />
-                    <span>Se souvenir de moi</span>
-                </Label>
-                <TextLink
-                    v-if="canResetPassword"
-                    :href="request()"
-                    class="text-sm text-white/90 hover:text-white hover:underline transition-colors duration-200"
-                    :tabindex="5"
-                >
-                    Mot de passe oublié ?
-                </TextLink>
-            </div>
+            <Label for="remember" class="flex w-fit cursor-pointer items-center gap-2.5 text-sm text-[#57534E]">
+                <Checkbox
+                    id="remember"
+                    name="remember"
+                    :tabindex="3"
+                    class="border-[#D6D3D1] data-[state=checked]:border-[#9F1239] data-[state=checked]:bg-[#9F1239]"
+                />
+                <span>Se souvenir de moi</span>
+            </Label>
 
-            <!-- Bouton de connexion -->
             <Button
                 type="submit"
-                class="mt-2 w-full h-12 bg-orange-500 hover:bg-orange-600 text-white font-bold rounded-lg transition-all duration-300 shadow-lg hover:shadow-xl disabled:opacity-50 disabled:cursor-not-allowed active:scale-[0.98]"
+                class="group mt-1 inline-flex h-12 w-full items-center justify-center gap-2 rounded-full bg-[#9F1239] text-sm font-bold text-white shadow-[0_14px_30px_rgba(159,18,57,0.28)] transition hover:bg-[#881337] hover:shadow-[0_16px_34px_rgba(159,18,57,0.34)] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50"
                 :tabindex="4"
                 :disabled="processing"
                 data-test="login-button"
             >
-                <LoaderCircle
-                    v-if="processing"
-                    class="mr-2 h-5 w-5 animate-spin"
-                />
-                <span v-if="processing">Connexion en cours...</span>
-                <span v-else>Se connecter</span>
+                <LoaderCircle v-if="processing" class="h-5 w-5 animate-spin" />
+                <template v-else>
+                    <span>Se connecter</span>
+                    <ArrowRight class="h-4 w-4 transition group-hover:translate-x-0.5" />
+                </template>
+                <span v-if="processing">Connexion en cours…</span>
             </Button>
         </Form>
-
     </AuthBase>
 </template>

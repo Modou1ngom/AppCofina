@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\Filiale;
 use App\Models\Profil;
 use App\Models\ProfilEvaluation;
 use App\Models\Role;
@@ -139,6 +140,12 @@ test('un rh delegue peut importer la performance', function () {
         Role::query()->whereIn('slug', ['rh', 'rh_performance'])->pluck('id')
     );
 
+    $filiale = Filiale::query()->create([
+        'nom' => 'Cofina Performance Delegation',
+        'actif' => true,
+    ]);
+    $delegue->filiales()->attach($filiale->id);
+
     $profil = Profil::query()->create([
         'matricule' => 'T-PERF-2',
         'prenom' => 'Awa',
@@ -147,6 +154,7 @@ test('un rh delegue peut importer la performance', function () {
         'fonction' => 'Analyste',
         'statut' => 'actif',
         'date_entree' => '2020-01-01',
+        'filiale_id' => $filiale->id,
     ]);
 
     $chemin = fichierPerformance([

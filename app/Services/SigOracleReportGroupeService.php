@@ -252,13 +252,6 @@ class SigOracleReportGroupeService
         ];
     }
 
-    /**
-     * @deprecated Utiliser usesHttpProxy() ou la logique interne ; conservé pour compatibilité éventuelle.
-     */
-    public function isOperational(): bool
-    {
-        return $this->httpClient->isConfigured() || $this->isDirectOracleOperational();
-    }
 
     private function isDirectOracleOperational(): bool
     {

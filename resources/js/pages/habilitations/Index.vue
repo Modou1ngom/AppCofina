@@ -9,8 +9,14 @@ import { useBeneficiaryDialog } from '@/composables/useBeneficiaryDialog';
 import DataTable, { type Column } from '@/components/DataTable.vue';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { getInitials } from '@/composables/useInitials';
-import { Code, Eye, CheckCircle, Shield, Play, FileCheck, Filter, UserCheck } from 'lucide-vue-next';
+import { Code, Eye, CheckCircle, Shield, Play, FileCheck, UserCheck } from 'lucide-vue-next';
 import { Input } from '@/components/ui/input';
+import ListeFiltres from '@/components/ListeFiltres.vue';
+
+import { useAppDialog } from '@/composables/useAppDialog';
+
+
+const { confirmer: confirmerDialogue } = useAppDialog();
 
 interface Habilitation {
     id: number;
@@ -132,6 +138,7 @@ const filterLabel = computed(() => {
 });
 
 // Filtres avancés
+const filtresOuverts = ref(typeof window !== 'undefined' && window.location.search.length > 1);
 const filters = ref({
     status: '',
     request_type: '',
@@ -181,8 +188,8 @@ const initializeFilters = () => {
 initializeFilters();
 
 // Fonction pour prendre en charge une habilitation
-const prendreEnCharge = (habilitationId: number) => {
-    if (confirm('Voulez-vous prendre en charge cette habilitation ?')) {
+const prendreEnCharge = async (habilitationId: number) => {
+    if (await confirmerDialogue('Voulez-vous prendre en charge cette habilitation ?')) {
         router.post(`/habilitations/${habilitationId}/prendre-en-charge`, {}, {
             preserveScroll: true,
             onSuccess: () => {
@@ -245,7 +252,7 @@ const getAvatarColor = (name: string) => {
 
 const currentPage = computed(() => props.habilitations.current_page || props.habilitations.meta?.current_page || 1);
 const totalItems = computed(() => props.habilitations.total || props.habilitations.meta?.total || 0);
-const perPage = computed(() => props.habilitations.per_page || props.habilitations.meta?.per_page || 5);
+const perPage = computed(() => props.habilitations.per_page || props.habilitations.meta?.per_page || 15);
 
 const columns: Column[] = [
     {
@@ -354,12 +361,7 @@ const handleSort = (column: string, direction: 'asc' | 'desc') => {
                 </div>
             </div>
 
-            <!-- Section Filtres -->
-            <div class="rounded-lg border border-gray-200 bg-white p-4">
-                <div class="mb-4 flex items-center gap-2">
-                    <Filter class="h-5 w-5 text-gray-500" />
-                    <h2 class="text-base font-semibold text-gray-700">Filtres</h2>
-                </div>
+            <ListeFiltres v-model="filtresOuverts">
                 <div class="grid grid-cols-1 gap-4 md:grid-cols-3">
                     <div>
                         <label class="mb-1.5 block text-base font-medium text-gray-700">Statut</label>
@@ -403,14 +405,14 @@ const handleSort = (column: string, direction: 'asc' | 'desc') => {
                     </div>
                 </div>
                 <div class="mt-4 flex items-center gap-2">
-                    <Button @click="applyFilters" class="bg-blue-600 hover:bg-blue-700">
+                    <Button @click="applyFilters" class="bg-[#9F1239] hover:bg-[#881337]">
                         Appliquer les filtres
                     </Button>
                     <Button variant="outline" @click="() => { filters.status = ''; filters.request_type = ''; filters.search = ''; applyFilters(); }" class="border-gray-300">
                         Réinitialiser
                     </Button>
                 </div>
-            </div>
+            </ListeFiltres>
 
             <DataTable
                 :headers="columns"

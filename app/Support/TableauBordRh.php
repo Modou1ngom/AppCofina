@@ -4,7 +4,6 @@ namespace App\Support;
 
 use App\Models\Departement;
 use App\Models\Direction;
-use App\Models\Filiale;
 use App\Models\Habilitation;
 use App\Models\Mission;
 use App\Models\Profil;
@@ -17,22 +16,29 @@ use Illuminate\Http\Request;
 
 class TableauBordRh
 {
+    private Carbon $reference;
+
+    public function __construct()
+    {
+        $this->reference = now()->startOfDay();
+    }
+
     public function donnees(User $user, Request $request): array
     {
         $annee = $this->anneeDemandee((int) $request->input('annee', 0));
         $mois = $this->moisDemande((int) $request->input('mois', 0), $annee);
         $fenetre = $this->fenetre($mois, $annee);
+        $this->reference = $fenetre['fin']->copy()->startOfDay();
         $base = $this->requete($user, 'toutes');
-        $actifs = $this->actifs($base);
+        $actifs = $this->actifsAu($base, $this->reference);
 
         $alertes = $this->alertes($base, $fenetre, $mois, $annee);
         $kpis = $this->kpis($base, $actifs, $fenetre, $mois, $annee);
-        $aujourdhui = now();
 
         return [
             'titre' => 'Tableau de bord RH',
             'prenom' => $this->prenom($user),
-            'date' => $aujourdhui->locale('fr')->translatedFormat('j F Y'),
+            'date' => $this->reference->locale('fr')->translatedFormat('j F Y'),
             'mois' => $mois,
             'annee' => $annee,
             'mois_options' => $this->optionsMois(),
@@ -103,7 +109,7 @@ class TableauBordRh
      *
      * @param  Builder<Profil>  $query
      */
-    public static function appliquerCategorieRh(Builder $query, string $categorie, ?string $sexe = null): void
+    public static function appliquerCategorieRh(Builder $query, string $categorie, ?string $sexe = null, ?Carbon $au = null): void
     {
         $categories = ['Directeurs', 'Cadres', 'Non-cadres', 'Stagiaires', 'Prestataires'];
         $sexe = in_array($sexe, ['f', 'h', 'nr'], true) ? $sexe : null;
@@ -112,10 +118,7 @@ class TableauBordRh
             return;
         }
 
-        $query->where('statut', 'actif')
-            ->where(function (Builder $q) {
-                $q->whereNull('date_sortie')->orWhereDate('date_sortie', '>', now()->toDateString());
-            });
+        self::appliquerPresenceAu($query, $au);
 
         if ($categorie === '' && $sexe === null) {
             return;
@@ -148,17 +151,14 @@ class TableauBordRh
      *
      * @param  Builder<Profil>  $query
      */
-    public static function appliquerContratRh(Builder $query, string $contrat): void
+    public static function appliquerContratRh(Builder $query, string $contrat, ?Carbon $au = null): void
     {
         $contrats = ['CDI', 'CDD', 'Stage', 'Autre'];
         if (! in_array($contrat, $contrats, true)) {
             return;
         }
 
-        $query->where('statut', 'actif')
-            ->where(function (Builder $q) {
-                $q->whereNull('date_sortie')->orWhereDate('date_sortie', '>', now()->toDateString());
-            });
+        self::appliquerPresenceAu($query, $au);
 
         $helper = new self;
         $ids = (clone $query)
@@ -189,7 +189,7 @@ class TableauBordRh
      *
      * @param  Builder<Profil>  $query
      */
-    public static function appliquerFrontBack(Builder $query, string $population, ?string $office = null): void
+    public static function appliquerFrontBack(Builder $query, string $population, ?string $office = null, ?Carbon $au = null): void
     {
         if ($population === 'tous') {
             $population = '';
@@ -202,10 +202,7 @@ class TableauBordRh
             return;
         }
 
-        $query->where('statut', 'actif')
-            ->where(function (Builder $q) {
-                $q->whereNull('date_sortie')->orWhereDate('date_sortie', '>', now()->toDateString());
-            });
+        self::appliquerPresenceAu($query, $au);
 
         $helper = new self;
         $ids = (clone $query)
@@ -253,16 +250,14 @@ class TableauBordRh
      *
      * @param  Builder<Profil>  $query
      */
-    public static function appliquerNationaliteRh(Builder $query, string $nationalite): void
+    public static function appliquerNationaliteRh(Builder $query, string $nationalite, ?Carbon $au = null): void
     {
         if ($nationalite === '') {
             return;
         }
 
-        $query->where('statut', 'actif')
-            ->where(function (Builder $q) {
-                $q->whereNull('date_sortie')->orWhereDate('date_sortie', '>', now()->toDateString());
-            })
+        self::appliquerPresenceAu($query, $au);
+        $query
             ->where(function (Builder $q) {
                 $q->whereRaw('lower(type_contrat) like ?', ['%cdi%'])
                     ->orWhereRaw('lower(type_contrat) like ?', ['%cdd%']);
@@ -320,16 +315,63 @@ class TableauBordRh
     }
 
     /**
+     * @param  Builder<Profil>  $query
+     */
+    public static function appliquerPresenceAu(Builder $query, ?Carbon $au = null): void
+    {
+        $jour = ($au ?? now())->toDateString();
+
+        $query
+            ->where(function (Builder $q) use ($jour) {
+                $q->whereNull('date_entree')->orWhereDate('date_entree', '<=', $jour);
+            })
+            ->where(function (Builder $q) use ($jour) {
+                $q->whereNull('date_sortie')->orWhereDate('date_sortie', '>', $jour);
+            })
+            ->where(function (Builder $q) use ($jour) {
+                $q->where('statut', 'actif')->orWhereDate('date_sortie', '>', $jour);
+            });
+    }
+
+    public static function snapshotDemande(Request $request): ?Carbon
+    {
+        if (! $request->filled('au')) {
+            return null;
+        }
+
+        try {
+            $au = Carbon::parse((string) $request->input('au'))->startOfDay();
+        } catch (\Throwable) {
+            return null;
+        }
+
+        return $au->greaterThan(now()) ? now()->startOfDay() : $au;
+    }
+
+    /**
      * @param  Builder<Profil>  $base
      * @return Builder<Profil>
      */
-    private function actifs(Builder $base): Builder
+    private function actifsAu(Builder $base, Carbon $date): Builder
     {
-        return (clone $base)
-            ->where('statut', 'actif')
-            ->where(function (Builder $q) {
-                $q->whereNull('date_sortie')->orWhereDate('date_sortie', '>', now()->toDateString());
-            });
+        $query = clone $base;
+        self::appliquerPresenceAu($query, $date);
+
+        return $query;
+    }
+
+    /**
+     * @param  array<string, string>  $params
+     */
+    private function hrefProfils(array $params = []): string
+    {
+        if ($this->reference->lt(now()->startOfDay())) {
+            $params['au'] = $this->reference->toDateString();
+        } else {
+            $params = ['statut' => 'actif'] + $params;
+        }
+
+        return '/profils?'.http_build_query($params);
     }
 
     private function anneeDemandee(int $annee): int
@@ -413,40 +455,6 @@ class TableauBordRh
         return mb_strtolower((string) $libelleMois).' '.$annee;
     }
 
-    /**
-     * @return list<array{valeur: string, libelle: string}>
-     */
-    private function optionsEntite(User $user): array
-    {
-        $base = Profil::query();
-        $user->applyProfilVisibilityScope($base);
-
-        $entites = (clone $base)
-            ->whereNotNull('entite')
-            ->where('entite', '!=', '')
-            ->distinct()
-            ->orderBy('entite')
-            ->pluck('entite');
-
-        $entites = $entites->sortBy(fn (string $nom) => mb_strtolower($nom) === 'cofina' ? '0'.$nom : '1'.$nom)->values();
-
-        $filialeIds = (clone $base)->whereNotNull('filiale_id')->distinct()->pluck('filiale_id');
-        $filiales = Filiale::query()->whereIn('id', $filialeIds)->orderBy('nom')->get(['id', 'nom']);
-        $dejaVues = $entites->map(fn (string $nom) => mb_strtolower($nom));
-
-        $options = [['valeur' => 'toutes', 'libelle' => 'Toutes']];
-        foreach ($entites as $nom) {
-            $options[] = ['valeur' => $nom, 'libelle' => $nom];
-        }
-        foreach ($filiales as $filiale) {
-            if ($dejaVues->contains(mb_strtolower((string) $filiale->nom))) {
-                continue;
-            }
-            $options[] = ['valeur' => 'filiale:'.$filiale->id, 'libelle' => $filiale->nom];
-        }
-
-        return $options;
-    }
 
     /**
      * @param  Builder<Profil>  $base
@@ -580,19 +588,10 @@ class TableauBordRh
      */
     private function effectifAu(Builder $base, Carbon $date): int
     {
-        $jour = $date->toDateString();
+        $query = clone $base;
+        self::appliquerPresenceAu($query, $date);
 
-        return (clone $base)
-            ->where(function (Builder $q) use ($jour) {
-                $q->whereNull('date_entree')->orWhereDate('date_entree', '<=', $jour);
-            })
-            ->where(function (Builder $q) use ($jour) {
-                $q->whereNull('date_sortie')->orWhereDate('date_sortie', '>', $jour);
-            })
-            ->where(function (Builder $q) use ($jour) {
-                $q->where('statut', 'actif')->orWhereDate('date_sortie', '>', $jour);
-            })
-            ->count();
+        return $query->count();
     }
 
     /**
@@ -709,7 +708,7 @@ class TableauBordRh
     {
         $mois = [];
         for ($i = 11; $i >= 0; $i--) {
-            $mois[] = now()->copy()->startOfMonth()->subMonths($i);
+            $mois[] = $this->reference->copy()->startOfMonth()->subMonths($i);
         }
 
         return $mois;
@@ -757,34 +756,27 @@ class TableauBordRh
      */
     private function graphiqueDirections(Builder $actifs, User $user): array
     {
-        $cle = fn (?string $valeur) => mb_strtolower(trim((string) $valeur));
-        $directions = Direction::query()->orderBy('nom')->get(['id', 'nom'])->keyBy(fn (Direction $direction) => $cle($direction->nom));
-        $directionsParId = $directions->keyBy('id');
-        $parDepartement = Departement::query()
-            ->whereNotNull('direction_id')
-            ->get(['nom', 'direction_id'])
-            ->mapWithKeys(fn (Departement $departement) => [$cle($departement->nom) => (int) $departement->direction_id]);
+        $directions = Direction::query()->orderBy('nom')->get(['id', 'nom']);
+        $rattachements = app(StructureTableau::class)->rattachementsDirection(
+            (clone $actifs)->get(['id', 'direction', 'departement', 'site', 'fonction', 'poste_rec', 'n_plus_1_id']),
+        );
 
         $comptes = [];
         $sansDirection = 0;
-        $parDepartementNom = [];
-        foreach ((clone $actifs)->get(['id', 'direction', 'departement']) as $profil) {
-            $nomDepartement = $cle($profil->getRawOriginal('departement'));
-            if ($nomDepartement !== '') {
-                $parDepartementNom[$nomDepartement] = ($parDepartementNom[$nomDepartement] ?? 0) + 1;
+        $directionGenerale = 0;
+        foreach ((clone $actifs)->get(['id']) as $profil) {
+            $cible = $rattachements[(int) $profil->id] ?? null;
+            if ($cible === 0) {
+                $directionGenerale++;
+
+                continue;
             }
-            $direction = $cle($profil->direction);
-            $departement = $cle($profil->getRawOriginal('departement'));
-            $trouvee = $directions->get($direction)
-                ?? $directionsParId->get($parDepartement->get($departement))
-                ?? $directions->get($departement)
-                ?? $directionsParId->get($parDepartement->get($direction));
-            if ($trouvee === null) {
+            if ($cible === null) {
                 $sansDirection++;
 
                 continue;
             }
-            $comptes[$trouvee->id] = ($comptes[$trouvee->id] ?? 0) + 1;
+            $comptes[$cible] = ($comptes[$cible] ?? 0) + 1;
         }
 
         $peutConsulter = $user->isAdmin() || $user->isResponsableRh();
@@ -798,16 +790,26 @@ class TableauBordRh
             ->values()
             ->all();
 
+        if ($directionGenerale > 0) {
+            $lignes[] = [
+                'libelle' => 'Direction Générale',
+                'valeur' => $directionGenerale,
+                'href' => $peutConsulter ? '/directions' : null,
+            ];
+        }
+
         if ($sansDirection > 0) {
             $lignes[] = ['libelle' => 'Sans direction', 'valeur' => $sansDirection, 'href' => null];
         }
+
+        $lignes = collect($lignes)->sortByDesc('valeur')->values()->all();
 
         $nomResponsable = fn (?Profil $profil) => $profil ? trim($profil->prenom.' '.$profil->nom) : null;
         $departements = Departement::query()->with('responsable:id,prenom,nom')->orderBy('nom')->get(['id', 'nom', 'direction_id', 'responsable_departement_id']);
         $ligneDepartement = fn (Departement $departement) => [
             'id' => $departement->id,
             'nom' => $departement->nom,
-            'effectif' => $parDepartementNom[$cle($departement->nom)] ?? 0,
+            'effectif' => app(StructureTableau::class)->effectifDepartement($departement, $user),
             'responsable' => $nomResponsable($departement->responsable),
             'href' => $peutConsulter ? '/departements/'.$departement->id : null,
         ];
@@ -824,12 +826,13 @@ class TableauBordRh
             ->values()
             ->all();
 
-        $dg = Profil::query()
-            ->where('statut', 'actif')
-            ->where(function (Builder $q) {
-                $q->whereNull('date_sortie')->orWhereDate('date_sortie', '>', now()->toDateString());
+        $dgQuery = Profil::query();
+        self::appliquerPresenceAu($dgQuery, $this->reference);
+        $dg = $dgQuery
+            ->where(function ($query) {
+                $query->whereRaw("lower(trim(coalesce(fonction, ''))) = ?", ['directeur général'])
+                    ->orWhereRaw("lower(trim(coalesce(fonction, ''))) = ?", ['directeur général filiale']);
             })
-            ->whereRaw("lower(trim(coalesce(fonction, ''))) = ?", ['directeur général'])
             ->orderBy('id')
             ->first(['id', 'prenom', 'nom']);
 
@@ -862,7 +865,7 @@ class TableauBordRh
             'lignes' => $lignes,
             'vide' => array_sum(array_column($lignes, 'valeur')) === 0,
             'note' => $sansDirection > 0
-                ? $sansDirection.' collaborateur'.($sansDirection > 1 ? 's' : '').' sans direction : leur département n’est pas encore relié à une direction.'
+                ? $sansDirection.' collaborateur'.($sansDirection > 1 ? 's' : '').' sans direction : aucun département, ni aucune agence, ne les rattache encore.'
                 : null,
         ];
     }
@@ -895,8 +898,7 @@ class TableauBordRh
                 'valeur' => $valeur,
                 'part' => $total > 0 ? round(($valeur / $total) * 100, 1) : 0,
                 'couleur' => $couleurs[$libelle],
-                'href' => '/profils?'.http_build_query([
-                    'statut' => 'actif',
+                'href' => $this->hrefProfils([
                     'contrat_rh' => $libelle,
                 ]),
             ];
@@ -927,7 +929,7 @@ class TableauBordRh
         $hommes = 0;
         $ages = [];
         $joursAnciennete = [];
-        $aujourdhui = now()->startOfDay();
+        $aujourdhui = $this->reference->copy()->startOfDay();
 
         foreach ((clone $actifs)->get(['type_contrat', 'genre', 'date_naissance', 'age', 'date_embauche', 'date_entree']) as $profil) {
             $compteurs[$this->familleContrat($profil->type_contrat)]++;
@@ -976,8 +978,7 @@ class TableauBordRh
                 'valeur' => $valeur,
                 'part' => $total > 0 ? (int) round(($valeur / $total) * 100) : 0,
                 'couleur' => $couleurs[$cle],
-                'href' => '/profils?'.http_build_query([
-                    'statut' => 'actif',
+                'href' => $this->hrefProfils([
                     'contrat_rh' => $cle,
                 ]),
             ];
@@ -993,8 +994,8 @@ class TableauBordRh
                 'h' => $hommes,
                 'part_f' => $totalGenres > 0 ? (int) round(($femmes / $totalGenres) * 100) : 0,
                 'part_h' => $totalGenres > 0 ? (int) round(($hommes / $totalGenres) * 100) : 0,
-                'href_f' => '/profils?'.http_build_query(['statut' => 'actif', 'sexe' => 'f']),
-                'href_h' => '/profils?'.http_build_query(['statut' => 'actif', 'sexe' => 'h']),
+                'href_f' => $this->hrefProfils(['sexe' => 'f']),
+                'href_h' => $this->hrefProfils(['sexe' => 'h']),
             ],
             'age_moyen' => $ages === [] ? null : (int) round(array_sum($ages) / count($ages)),
             'anciennete_moyenne' => $joursAnciennete === []
@@ -1031,7 +1032,7 @@ class TableauBordRh
         $points = collect($this->mois())->map(function (Carbon $mois) use ($base) {
             return [
                 'libelle' => $mois->locale('fr')->isoFormat('MMM YY'),
-                'valeur' => $this->effectifAu($base, $mois->copy()->endOfMonth()->min(now())),
+                'valeur' => $this->effectifAu($base, $mois->copy()->endOfMonth()->min($this->reference)->min(now())),
             ];
         })->all();
 
@@ -1146,14 +1147,13 @@ class TableauBordRh
     private function hrefFrontBack(string $population, ?string $office = null): string
     {
         $params = [
-            'statut' => 'actif',
             'population_rh' => $population !== '' ? $population : 'tous',
         ];
         if (in_array($office, ['front', 'back'], true)) {
             $params['office'] = $office;
         }
 
-        return '/profils?'.http_build_query($params);
+        return $this->hrefProfils($params);
     }
 
     private function familleOffice(?string $typeOffice): ?string
@@ -1235,7 +1235,7 @@ class TableauBordRh
 
     private function hrefCategorieRh(string $categorie, ?string $sexe = null): string
     {
-        $params = ['statut' => 'actif'];
+        $params = [];
         if ($categorie !== '') {
             $params['categorie_rh'] = $categorie;
         }
@@ -1243,7 +1243,7 @@ class TableauBordRh
             $params['sexe'] = $sexe;
         }
 
-        return '/profils?'.http_build_query($params);
+        return $this->hrefProfils($params);
     }
 
     /**
@@ -1316,7 +1316,7 @@ class TableauBordRh
 
     private function hrefContratRh(string $contrat, ?string $sexe = null): string
     {
-        $params = ['statut' => 'actif'];
+        $params = [];
         if ($contrat !== '') {
             $params['contrat_rh'] = $contrat;
         }
@@ -1324,7 +1324,7 @@ class TableauBordRh
             $params['sexe'] = $sexe;
         }
 
-        return '/profils?'.http_build_query($params);
+        return $this->hrefProfils($params);
     }
 
     private function familleCategorie(Profil $profil): string
@@ -1440,7 +1440,7 @@ class TableauBordRh
             '> 5 ans' => '#16A34A',
         ];
         $jours = [];
-        $aujourdhui = now()->startOfDay();
+        $aujourdhui = $this->reference->copy()->startOfDay();
 
         foreach ((clone $actifs)->get(['date_embauche', 'date_entree']) as $profil) {
             $debut = $profil->date_embauche ?? $profil->date_entree;
@@ -1535,8 +1535,7 @@ class TableauBordRh
 
     private function hrefNationaliteRh(string $nationalite): string
     {
-        return '/profils?'.http_build_query([
-            'statut' => 'actif',
+        return $this->hrefProfils([
             'nationalite_rh' => $nationalite,
         ]);
     }
@@ -1558,7 +1557,7 @@ class TableauBordRh
     private function ageDuProfil(Profil $profil): ?int
     {
         if ($profil->date_naissance) {
-            return $profil->date_naissance->age;
+            return (int) $profil->date_naissance->diffInYears($this->reference);
         }
 
         $age = $profil->age;
@@ -1650,7 +1649,7 @@ class TableauBordRh
         $ids = (clone $actifs)->pluck('id');
         $derniers = ProfilRemuneration::query()
             ->whereIn('profil_id', $ids)
-            ->whereDate('date_effet', '<=', now()->toDateString())
+            ->whereDate('date_effet', '<=', $this->reference->toDateString())
             ->orderBy('date_effet')
             ->orderBy('id')
             ->get(['profil_id', 'nouveau_brut'])
@@ -1693,8 +1692,7 @@ class TableauBordRh
                 return [
                     'libelle' => $libelle,
                     'valeur' => $valeur,
-                    'href' => '/profils?'.http_build_query([
-                        'statut' => 'actif',
+                    'href' => $this->hrefProfils([
                         'sexe' => $sexe,
                     ]),
                 ];

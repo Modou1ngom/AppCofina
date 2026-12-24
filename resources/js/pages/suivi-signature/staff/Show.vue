@@ -9,6 +9,11 @@ import InputError from '@/components/InputError.vue';
 import { Link2, MapPin, Phone, Trash2, UserRound } from 'lucide-vue-next';
 import { computed, withDefaults } from 'vue';
 
+import { useAppDialog } from '@/composables/useAppDialog';
+
+
+const { confirmer: confirmerDialogue } = useAppDialog();
+
 type StatutConformite = 'conforme' | 'alerte' | 'depassement' | 'non_evalue';
 
 interface PersonneLieeRow {
@@ -119,8 +124,8 @@ function statutConformiteLabel(s: StatutConformite): string {
     return 'Non évalué';
 }
 
-const detach = (personneLieeId: number) => {
-    if (!confirm('Retirer ce lien pour ce signataire uniquement ?')) return;
+const detach = async (personneLieeId: number) => {
+    if (!await confirmerDialogue('Retirer ce lien pour ce signataire uniquement ?')) return;
     router.delete(`/suivi-signature/staff/${props.staff.id}/personnes-liees/${personneLieeId}`, {
         preserveScroll: true,
     });

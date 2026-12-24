@@ -16,6 +16,11 @@ import { useBeneficiaryDialog } from '@/composables/useBeneficiaryDialog';
 
 
 
+import { useAppDialog } from '@/composables/useAppDialog';
+
+
+const { alerter } = useAppDialog();
+
 const page = usePage();
 const auth = computed(() => page.props.auth as any);
 const { openDialog } = useBeneficiaryDialog();
@@ -38,6 +43,11 @@ const sousMenuFicheStaff = computed<NavItem[]>(() => {
         { title: 'Agence', href: '/agences' },
         { title: 'Liste des collaborateurs', href: '/profils' },
     ];
+
+    // Validation documents : RH / DRH uniquement (pas les comptes admin).
+    if ((estRh.value || estResponsableRh.value) && !auth.value?.isAdmin) {
+        items.push({ title: 'Documents à valider', href: '/profils/documents-a-valider' });
+    }
 
     if (estResponsableRh.value) {
         items.push({ title: 'Délégations RH', href: '/profils/delegation-remuneration' });
@@ -74,14 +84,14 @@ const mainNavItems = computed<NavItem[]>(() => {
                 ],
             },
             {
-                title: 'Fiche staff 360°',
-                icon: Users,
-                items: sousMenuFicheStaff.value,
-            },
-            {
                 title: 'Rôles',
                 href: '/roles',
                 icon: ShieldCheck,
+            },
+            {
+                title: 'Journal d\'audit',
+                href: '/security/audit-logs',
+                icon: ClipboardList,
             },
             {
                 title: 'Directions',
@@ -142,8 +152,8 @@ const mainNavItems = computed<NavItem[]>(() => {
                 title: 'Habilitations',
                 icon: FileCheck,
                 items: [
-                    // Tous les membres d'un département peuvent créer des habilitations
-                    ...(auth.value?.profil?.departement ? [{
+                    // Un profil suffit : le département peut être déduit de la structure
+                    ...(auth.value?.profil ? [{
                         title: 'Créer une nouvelle habilitation',
                         onClick: async () => {
                             // Récupérer les membres du département depuis le backend
@@ -164,17 +174,17 @@ const mainNavItems = computed<NavItem[]>(() => {
                                     if (data.subordonnes && data.subordonnes.length > 0) {
                                         openDialog(data.subordonnes);
                                     } else {
-                                        alert('Aucun membre trouvé dans votre département.');
+                                        await alerter('Aucun membre trouvé dans votre département.');
                                     }
                                 } else if (response.status === 403) {
                                     const errorData = await response.json().catch(() => ({ error: 'Accès non autorisé' }));
-                                    alert(errorData.error || 'Vous n\'êtes pas autorisé à créer des demandes d\'habilitation.');
+                                    await alerter(errorData.error || 'Vous n\'êtes pas autorisé à créer des demandes d\'habilitation.');
                                 } else {
-                                    alert('Une erreur est survenue lors de la récupération des membres du département.');
+                                    await alerter('Une erreur est survenue lors de la récupération des membres du département.');
                                 }
                             } catch (error) {
                                 console.error('Erreur lors de la récupération des membres du département:', error);
-                                alert('Une erreur est survenue. Veuillez réessayer.');
+                                await alerter('Une erreur est survenue. Veuillez réessayer.');
                             }
                         },
                     }] : []),
@@ -655,6 +665,7 @@ const sectionsMenu = computed(() => {
         sections.push({
             titre: 'Administration',
             items: [
+                { title: 'Collaborateurs', href: '/profils', icon: Users },
                 { title: 'Utilisateurs', href: '/users', icon: UserCog },
                 { title: 'Rôles', href: '/roles', icon: ShieldCheck },
                 { title: 'Applications', href: '/applications', icon: Layers },
@@ -662,6 +673,15 @@ const sectionsMenu = computed(() => {
                 { title: 'Départements', href: '/departements?vue=administration', icon: Building2 },
                 { title: 'Services', href: '/services?vue=administration', icon: Boxes },
                 { title: 'Agences', href: '/agences?vue=administration', icon: MapPin },
+            ],
+        });
+    }
+
+    if (auth.value?.isAdmin || auth.value?.isAudit || auth.value?.isSuperAdmin) {
+        sections.push({
+            titre: 'Sécurité',
+            items: [
+                { title: 'Journal d\'audit', href: '/security/audit-logs', icon: ClipboardList },
             ],
         });
     }
@@ -687,7 +707,7 @@ const sectionsMenu = computed(() => {
         </SidebarContent>
 
         <SidebarFooter class="gap-0 bg-white p-0">
-            <div class="group-data-[collapsible=icon]:hidden">
+            <div class="hidden group-data-[collapsible=icon]:hidden md:block">
                 <svg viewBox="0 0 320 36" preserveAspectRatio="none" class="block h-8 w-full" aria-hidden="true">
                     <rect width="320" height="36" fill="#363C48" />
                     <path d="M0 36C52 36 78 12 158 8H320V36H0Z" fill="#ffffff" />

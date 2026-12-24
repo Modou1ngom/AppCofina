@@ -8,108 +8,21 @@ use App\Models\Application;
 use App\Models\Filiale;
 use App\Models\Role;
 use App\Models\User;
-use App\Helpers\FilialeHelper;
 use App\Http\Controllers\Concerns\ResolvesHabilitationValidatorSignature;
+use App\Services\HabilitationAccessService;
 use App\Services\HabilitationNotificationService;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\DB;
 
 class HabilitationController extends Controller
 {
     use ResolvesHabilitationValidatorSignature;
 
-    /**
-     * Filiales gérées pour les listes de bénéficiaires (user_filiale + filiale du profil).
-     *
-     * @return list<int>
-     */
-    private function managedFilialeIdsForHabilitation(User $user, ?Profil $profil): array
-    {
-        return $user->allowedFilialeIds() ?? [];
-    }
+    public function __construct(
+        private HabilitationAccessService $habilitationAccess,
+    ) {}
 
-    /**
-     * Le demandeur peut-il choisir ce bénéficiaire (département ou périmètre filiale pour admin/RH) ?
-     */
-    private function requesterCanSelectBeneficiary(User $user, Profil $requester, Profil $beneficiary): bool
-    {
-        if ($user->isSuperAdmin()) {
-            return true;
-        }
-        if (($user->isAdmin() && !$user->isSuperAdmin()) || $user->isRh()) {
-            $ids = $this->managedFilialeIdsForHabilitation($user, $requester);
-            if ($ids === []) {
-                return false;
-            }
-
-            return $beneficiary->filiale_id !== null
-                && in_array((int) $beneficiary->filiale_id, $ids, true);
-        }
-        if (!$requester->departement) {
-            return false;
-        }
-
-        return $beneficiary->departement === $requester->departement;
-    }
-
-    /**
-     * Demandes en attente de validation hiérarchique pour les N-1 du profil.
-     * Le contrôle a aussi cette responsabilité, en plus de la file « contrôle permanent ».
-     */
-    private function ajouterDemandesDesNMoinsUn($query, ?Profil $profil): void
-    {
-        if ($profil === null) {
-            return;
-        }
-
-        $n1 = Profil::query()->where('n_plus_1_id', $profil->id)->pluck('id')->all();
-        $n2 = Profil::query()->where('n_plus_2_id', $profil->id)->pluck('id')->all();
-
-        if ($n1 !== []) {
-            $query->orWhere(function ($sub) use ($n1) {
-                $sub->where('status', 'pending_n1')
-                    ->where(function ($inner) use ($n1) {
-                        $inner->whereIn('requester_profile_id', $n1)
-                            ->orWhereIn('beneficiary_profile_id', $n1);
-                    });
-            });
-        }
-
-        if ($n2 !== []) {
-            $query->orWhere(function ($sub) use ($n2) {
-                $sub->where('status', 'pending_n2')
-                    ->where(function ($inner) use ($n2) {
-                        $inner->whereIn('requester_profile_id', $n2)
-                            ->orWhereIn('beneficiary_profile_id', $n2);
-                    });
-            });
-        }
-    }
-
-    private function estNPlus1DeLaDemande(Habilitation $habilitation, ?Profil $profil): bool
-    {
-        return $this->profilEstHierarchie($habilitation, $profil, 'n_plus_1_id');
-    }
-
-    private function estNPlus2DeLaDemande(Habilitation $habilitation, ?Profil $profil): bool
-    {
-        return $this->profilEstHierarchie($habilitation, $profil, 'n_plus_2_id');
-    }
-
-    private function profilEstHierarchie(Habilitation $habilitation, ?Profil $profil, string $colonne): bool
-    {
-        if ($profil === null) {
-            return false;
-        }
-
-        $habilitation->loadMissing(['requester', 'beneficiary']);
-        $id = (int) $profil->id;
-
-        return (int) ($habilitation->requester?->{$colonne} ?? 0) === $id
-            || (int) ($habilitation->beneficiary?->{$colonne} ?? 0) === $id;
-    }
 
     /**
      * Liste toutes les demandes d'habilitation
@@ -121,7 +34,14 @@ class HabilitationController extends Controller
         $profil = $user?->profil;
         $filter = $request->query('filter', 'all'); // all, encours, termine, rejete
 
-        $query = Habilitation::with(['requester', 'requester.nPlus1', 'requester.nPlus2', 'beneficiary', 'beneficiary.nPlus1', 'beneficiary.nPlus2', 'validatorN1', 'validatorControl', 'validatorN2', 'executorIt']);
+        $query = Habilitation::with([
+            'requester:id,nom,prenom,matricule,n_plus_1_id,n_plus_2_id,filiale_id',
+            'beneficiary:id,nom,prenom,matricule,n_plus_1_id,n_plus_2_id,filiale_id',
+            'validatorN1:id,name',
+            'validatorControl:id,name',
+            'validatorN2:id,name',
+            'executorIt:id,name',
+        ]);
 
         // Super admin voit toutes les habilitations
         if ($user && $user->isSuperAdmin()) {
@@ -142,7 +62,7 @@ class HabilitationController extends Controller
                     if ($user->isRh()) {
                         $profilsNPlus1 = Profil::where('n_plus_1_id', $profil->id)->pluck('id')->toArray();
                         $profilsNPlus2 = Profil::where('n_plus_2_id', $profil->id)->pluck('id')->toArray();
-                        $filialeScope = $this->managedFilialeIdsForHabilitation($user, $profil);
+                        $filialeScope = $this->habilitationAccess->managedFilialeIdsForHabilitation($user, $profil);
 
                         $q->where(function($subQ) use ($user, $profil, $profilsNPlus1, $profilsNPlus2, $filialeScope) {
                             $subQ->where('requester_profile_id', $profil->id)
@@ -188,7 +108,7 @@ class HabilitationController extends Controller
                         $q->orWhere(function($subQ) use ($user, $profil) {
                             $subQ->where('status', 'pending_control')
                               ->orWhere('validator_control_id', $user->id);
-                            $this->ajouterDemandesDesNMoinsUn($subQ, $profil);
+                            $this->habilitationAccess->ajouterDemandesDesNMoinsUn($subQ, $profil);
                         });
                     }
                 });
@@ -198,7 +118,7 @@ class HabilitationController extends Controller
                 if ($user->isRh()) {
                     $profilsNPlus1 = Profil::where('n_plus_1_id', $profil->id)->pluck('id')->toArray();
                     $profilsNPlus2 = Profil::where('n_plus_2_id', $profil->id)->pluck('id')->toArray();
-                    $filialeScopeRh = $this->managedFilialeIdsForHabilitation($user, $profil);
+                    $filialeScopeRh = $this->habilitationAccess->managedFilialeIdsForHabilitation($user, $profil);
 
                     $query->where(function($q) use ($user, $profil, $profilsNPlus1, $profilsNPlus2, $filialeScopeRh) {
                         $q->where('requester_profile_id', $profil->id)
@@ -242,7 +162,7 @@ class HabilitationController extends Controller
                     $query->where(function($q) use ($user, $profil) {
                         $q->where('status', 'pending_control')
                           ->orWhere('validator_control_id', $user->id);
-                        $this->ajouterDemandesDesNMoinsUn($q, $profil);
+                        $this->habilitationAccess->ajouterDemandesDesNMoinsUn($q, $profil);
                     });
                 }
                 // Admin : périmètre filiale appliqué en fin de requête
@@ -337,7 +257,7 @@ class HabilitationController extends Controller
             $user->applyHabilitationFilialeScope($query);
         }
 
-        $habilitations = $query->orderBy('created_at', 'desc')->paginate($request->get('per_page', 5));
+        $habilitations = $query->orderBy('created_at', 'desc')->paginate($request->get('per_page', 15));
 
         // Log pour débogage
         $items = $habilitations->items();
@@ -361,24 +281,9 @@ class HabilitationController extends Controller
         ]);
 
         // Membres proposés pour le dialogue « Créer une habilitation » (département ou filiale pour RH)
-        $subordonnes = collect([]);
-        if ($user && $user->isRh() && !$user->isAdmin() && $profil) {
-            $userFilialesIds = $this->managedFilialeIdsForHabilitation($user, $profil);
-            if ($userFilialesIds !== []) {
-                $subordonnes = Profil::where('statut', 'actif')
-                    ->whereIn('filiale_id', $userFilialesIds)
-                    ->whereNotNull('filiale_id')
-                    ->orderBy('nom')
-                    ->orderBy('prenom')
-                    ->get(['id', 'nom', 'prenom', 'matricule', 'fonction', 'departement', 'email', 'telephone', 'site']);
-            }
-        } elseif ($profil && $profil->departement) {
-            $subordonnes = Profil::where('departement', $profil->departement)
-                ->where('statut', 'actif')
-                ->orderBy('nom')
-                ->orderBy('prenom')
-                ->get(['id', 'nom', 'prenom', 'matricule', 'fonction', 'departement', 'email', 'telephone', 'site']);
-        }
+        $subordonnes = ($user && $profil && $this->habilitationAccess->peutCreerDemande($user, $profil))
+            ? $this->habilitationAccess->profilsBeneficiaires($user, $profil)
+            : collect([]);
 
         $hasStaffForBeneficiaryDialog = $subordonnes->isNotEmpty();
 
@@ -386,7 +291,7 @@ class HabilitationController extends Controller
             'habilitations' => $habilitations,
             'filter' => $filter,
             'subordonnes' => $subordonnes,
-            'hasDepartement' => $profil && $profil->departement ? true : false,
+            'hasDepartement' => $profil && $this->habilitationAccess->peutCreerDemande($user, $profil),
             'hasStaffForBeneficiaryDialog' => $hasStaffForBeneficiaryDialog,
         ]);
     }
@@ -405,39 +310,12 @@ class HabilitationController extends Controller
         
         $profil = $user->profil;
         
-        // Construire la requête pour les bénéficiaires
-        $query = Profil::where('statut', 'actif');
-        
-        $isSuperAdmin = $user && $user->isSuperAdmin();
-        $isAdmin = $user && $user->isAdmin();
-        $isRh = $user && $user->isRh();
-        
-        if ($isSuperAdmin) {
-            // Pas de restriction
-        } elseif (($isAdmin || $isRh) && $user) {
-            $userFilialesIds = $this->managedFilialeIdsForHabilitation($user, $profil);
-            
-            if (!empty($userFilialesIds)) {
-                $query->whereIn('filiale_id', $userFilialesIds)
-                      ->whereNotNull('filiale_id');
-            } else {
-                $query->where('id', 0);
-            }
-        } else {
-            if (!$profil->departement) {
-                return response()->json(['error' => 'Aucun département associé trouvé.'], 404);
-            }
-            
-            $query->where('departement', $profil->departement);
+        if (! $this->habilitationAccess->peutCreerDemande($user, $profil)) {
+            return response()->json(['error' => 'Aucun département associé trouvé.'], 404);
         }
-        
-        // Récupérer les profils (y compris l'utilisateur lui-même)
-        $subordonnes = $query->orderBy('nom')
-            ->orderBy('prenom')
-            ->get(['id', 'nom', 'prenom', 'matricule', 'fonction', 'departement', 'email', 'telephone', 'site']);
-        
+
         return response()->json([
-            'subordonnes' => $subordonnes,
+            'subordonnes' => $this->habilitationAccess->profilsBeneficiaires($user, $profil),
         ]);
     }
 
@@ -455,46 +333,14 @@ class HabilitationController extends Controller
         }
         
         $profil = $user->profil;
-        
-        // Construire la requête pour les bénéficiaires
-        $query = Profil::where('statut', 'actif');
-        
-        $isSuperAdmin = $user && $user->isSuperAdmin();
-        $isAdmin = $user && $user->isAdmin();
-        $isRh = $user && $user->isRh();
-        
-        // Super admin voit tous les profils actifs
-        if ($isSuperAdmin) {
-            // Pas de restriction
+
+        if (! $this->habilitationAccess->peutCreerDemande($user, $profil)) {
+            return redirect()->route('habilitations.index')
+                ->with('error', 'Aucun département associé trouvé.');
         }
-        // Admin et RH : tout le personnel des filiales gérées
-        elseif (($isAdmin || $isRh) && $user) {
-            $userFilialesIds = $this->managedFilialeIdsForHabilitation($user, $profil);
-            
-            if (!empty($userFilialesIds)) {
-                $query->whereIn('filiale_id', $userFilialesIds)
-                      ->whereNotNull('filiale_id');
-            } else {
-                $query->where('id', 0);
-            }
-        }
-        // Les autres utilisateurs voient les profils de leur département
-        else {
-            if (!$profil->departement) {
-                return redirect()->route('habilitations.index')
-                    ->with('error', 'Aucun département associé trouvé.');
-            }
-            
-            $query->where('departement', $profil->departement);
-        }
-        
-        // Récupérer les profils (y compris l'utilisateur lui-même)
-        $subordonnes = $query->orderBy('nom')
-            ->orderBy('prenom')
-            ->get(['id', 'nom', 'prenom', 'matricule', 'fonction', 'departement', 'email', 'telephone', 'site']);
-        
+
         return Inertia::render('habilitations/SelectBeneficiary', [
-            'subordonnes' => $subordonnes,
+            'subordonnes' => $this->habilitationAccess->profilsBeneficiaires($user, $profil),
             'demandeur' => $profil,
         ]);
     }
@@ -514,15 +360,12 @@ class HabilitationController extends Controller
         
         $profil = $user->profil;
 
-        $usesFilialeScope = ($user->isAdmin() && !$user->isSuperAdmin()) || $user->isRh();
-        if ($usesFilialeScope) {
-            if ($this->managedFilialeIdsForHabilitation($user, $profil) === []) {
-                return redirect()->route('habilitations.index')
-                    ->with('error', 'Aucune filiale n\'est associée à votre compte pour créer une demande d\'habilitation.');
-            }
-        } elseif (!$profil->departement) {
-            return redirect()->route('habilitations.index')
-                ->with('error', 'Aucun département associé trouvé.');
+        if (! $this->habilitationAccess->peutCreerDemande($user, $profil)) {
+            $message = (($user->isAdmin() && ! $user->isSuperAdmin()) || $user->isRh())
+                ? 'Aucune filiale n\'est associée à votre compte pour créer une demande d\'habilitation.'
+                : 'Aucun département associé trouvé.';
+
+            return redirect()->route('habilitations.index')->with('error', $message);
         }
         
         // Récupérer le bénéficiaire si fourni en paramètre
@@ -534,7 +377,7 @@ class HabilitationController extends Controller
         }
         
         $beneficiary = Profil::find($beneficiaryId);
-        if (!$beneficiary || !$this->requesterCanSelectBeneficiary($user, $profil, $beneficiary)) {
+        if (!$beneficiary || !$this->habilitationAccess->requesterCanSelectBeneficiary($user, $profil, $beneficiary)) {
             return redirect()->route('habilitations.select-beneficiary')
                 ->with('error', 'Le bénéficiaire sélectionné n\'est pas valide.');
         }
@@ -625,46 +468,12 @@ class HabilitationController extends Controller
         // Remplacer temporairement applications dans la requête pour la validation
         $request->merge(['applications' => $applications]);
 
-        $validated = $request->validate([
-            // Demandeur
-            'requester_profile_id' => 'required|exists:profiles,id',
-            'requester_direction' => 'nullable|string|max:255',
-            'requester_email' => 'nullable|email|max:255',
-            'requester_telephone' => 'nullable|string|max:20',
-            
-            // Bénéficiaire
-            'beneficiary_profile_id' => 'required|exists:profiles,id',
-            'beneficiary_direction' => 'nullable|string|max:255',
-            'beneficiary_email' => 'nullable|email|max:255',
-            'beneficiary_telephone' => 'nullable|string|max:20',
-            'beneficiary_site' => 'nullable|string|max:255',
-            
-            // Détails de la demande
-            'request_type' => 'required|in:Creation,Modification,Desactivation,Suppression',
-            'applications' => 'required|array|min:1',
-            'applications.*' => 'string',
-            'other_application' => 'nullable|string|max:255',
-            'current_profile' => 'nullable|string',
-            'requested_profile' => 'nullable|string',
-            'desired_implementation_date' => 'nullable|date',
-            'profile_type' => 'nullable|in:Consultation simple,Profil Specifique',
-            'specific_profile' => 'nullable|string',
-            'validity_period' => 'nullable|in:Permanent,Temporaire',
-            'start_date' => 'nullable|date|required_if:validity_period,Temporaire',
-            'end_date' => 'nullable|date|after:start_date|required_if:validity_period,Temporaire',
-            'request_reason' => 'nullable|string',
-            'subsidiary' => 'nullable|string|max:255',
-            // Champs spécifiques pour Messagerie
-            'messagerie_email' => 'nullable|email|max:255',
-            'messagerie_nom_affichage' => 'nullable|string|max:255',
-        ]);
+        $validated = \App\Support\FormRequestResolver::validated($request, \App\Http\Requests\Habilitations\StoreHabilitationRequest::class);
 
         // Validation personnalisée pour les champs Messagerie
         $hasMessagerie = in_array('Messagerie', $applications) || in_array('Outlook', $applications);
         if ($hasMessagerie) {
-            $request->validate([
-                'messagerie_email' => 'required|email|max:255',
-            ]);
+            \App\Support\FormRequestResolver::validated($request, \App\Http\Requests\Habilitations\StoreHabilitationMessagerieRequest::class);
         }
 
         $requesterProfil = Profil::find($validated['requester_profile_id']);
@@ -678,7 +487,7 @@ class HabilitationController extends Controller
         if (!$user->isSuperAdmin() && (int) $requesterProfil->id !== (int) $user->profil->id) {
             abort(403, 'Le demandeur doit correspondre à votre profil.');
         }
-        if (!$this->requesterCanSelectBeneficiary($user, $requesterProfil, $beneficiaryProfil)) {
+        if (!$this->habilitationAccess->requesterCanSelectBeneficiary($user, $requesterProfil, $beneficiaryProfil)) {
             abort(403, 'Ce bénéficiaire n\'est pas dans votre périmètre.');
         }
 
@@ -702,18 +511,13 @@ class HabilitationController extends Controller
      */
     public function etape2(Habilitation $habilitation)
     {
-        $user = Auth::user();
-        // Admin peut accéder à toutes les étapes
-        if (!$user || !$user->isAdmin()) {
-            // L'étape 2 n'est accessible que si le statut est 'draft'
-            // Si le statut est 'pending_n1', l'étape 2 est déjà complétée
-            if ($habilitation->status !== 'draft') {
-                return redirect()->route('habilitations.show', $habilitation->id)
-                    ->with('error', 'Cette étape n\'est plus accessible. La demande est déjà en attente de validation N+1.');
-            }
-        }
+        $this->habilitationAccess->autoriserConsultationHabilitation($habilitation);
+        $this->habilitationAccess->autoriserEditionEtape2($habilitation, false);
 
-        $habilitation->load(['requester', 'beneficiary']);
+        $habilitation->load([
+            'requester:id,nom,prenom,matricule',
+            'beneficiary:id,nom,prenom,matricule',
+        ]);
 
         // À l'étape 2, on n'affiche que les applications déjà sélectionnées à l'étape 1
         // Plus besoin d'envoyer toutes les applications disponibles
@@ -727,6 +531,9 @@ class HabilitationController extends Controller
      */
     public function updateEtape2(Request $request, Habilitation $habilitation)
     {
+        $this->habilitationAccess->autoriserConsultationHabilitation($habilitation);
+        $this->habilitationAccess->autoriserEditionEtape2($habilitation, true);
+
         // Normaliser les applications - gérer plusieurs formats possibles
         $applications = $request->input('applications');
         
@@ -763,15 +570,7 @@ class HabilitationController extends Controller
         // Remplacer temporairement applications dans la requête pour la validation
         $request->merge(['applications' => $applications]);
         
-        $validated = $request->validate([
-            'requested_profile' => 'required|string',
-            'profile_type' => 'required|in:Consultation simple,Profil Specifique',
-            'specific_profile' => 'nullable|string|required_if:profile_type,Profil Specifique',
-            'applications' => 'required|array|min:1',
-            'applications.*' => 'string',
-            'other_application' => 'nullable|string|max:255',
-            'comment_n1' => 'nullable|string',
-        ]);
+        $validated = \App\Support\FormRequestResolver::validated($request, \App\Http\Requests\Habilitations\UpdateHabilitationEtape2Request::class);
 
         // S'assurer que applications est un tableau même si NULL
         $data = $validated;
@@ -804,6 +603,7 @@ class HabilitationController extends Controller
      */
     public function etape3(Habilitation $habilitation)
     {
+        $this->habilitationAccess->autoriserConsultationHabilitation($habilitation);
         $user = Auth::user();
         $profil = $user?->profilCollaborateurAssocie()->profil;
         
@@ -814,7 +614,7 @@ class HabilitationController extends Controller
                     ->with('error', 'Cette étape n\'est pas accessible actuellement.');
             }
             
-            if (! $this->estNPlus1DeLaDemande($habilitation, $profil)) {
+            if (! $this->habilitationAccess->estNPlus1DeLaDemande($habilitation, $profil)) {
                 return redirect()->route('habilitations.show', $habilitation->id)
                     ->with('error', 'Vous n\'êtes pas autorisé à valider cette demande. Seul le N+1 du demandeur ou du bénéficiaire peut valider.');
             }
@@ -847,18 +647,13 @@ class HabilitationController extends Controller
         
         // Vérifier que l'utilisateur est le N+1 du demandeur ou du bénéficiaire (sauf admin)
         if (!$user || !$user->isAdmin()) {
-            if (! $this->estNPlus1DeLaDemande($habilitation, $profil)) {
+            if (! $this->habilitationAccess->estNPlus1DeLaDemande($habilitation, $profil)) {
                 return redirect()->route('habilitations.show', $habilitation->id)
                     ->with('error', 'Vous n\'êtes pas autorisé à valider cette demande. Seul le N+1 du demandeur ou du bénéficiaire peut valider.');
             }
         }
         
-        $validated = $request->validate([
-            'action' => 'required|in:approuver,rejeter',
-            'comment_n1' => 'nullable|string|required_if:action,rejeter',
-            'signature_n1' => 'nullable|string',
-            'use_registered_signature' => 'nullable|boolean',
-        ]);
+        $validated = \App\Support\FormRequestResolver::validated($request, \App\Http\Requests\Habilitations\ValidateHabilitationN1Request::class);
 
         $signatureN1 = $this->requireHabilitationSignature($request, $profil, 'signature_n1');
 
@@ -896,6 +691,7 @@ class HabilitationController extends Controller
      */
     public function etape4(Habilitation $habilitation)
     {
+        $this->habilitationAccess->autoriserConsultationHabilitation($habilitation);
         $user = Auth::user();
         $profil = $user?->profilCollaborateurAssocie()->profil;
         
@@ -906,7 +702,7 @@ class HabilitationController extends Controller
                     ->with('error', 'Cette étape n\'est pas accessible actuellement.');
             }
             
-            if (! $this->estNPlus2DeLaDemande($habilitation, $profil)) {
+            if (! $this->habilitationAccess->estNPlus2DeLaDemande($habilitation, $profil)) {
                 return redirect()->route('habilitations.show', $habilitation->id)
                     ->with('error', 'Vous n\'êtes pas autorisé à valider cette demande. Seul le N+2 du demandeur ou du bénéficiaire peut valider.');
             }
@@ -933,18 +729,13 @@ class HabilitationController extends Controller
         
         // Vérifier que l'utilisateur est le N+2 du demandeur ou du bénéficiaire (sauf admin)
         if (!$user || !$user->isAdmin()) {
-            if (! $this->estNPlus2DeLaDemande($habilitation, $profil)) {
+            if (! $this->habilitationAccess->estNPlus2DeLaDemande($habilitation, $profil)) {
                 return redirect()->route('habilitations.show', $habilitation->id)
                     ->with('error', 'Vous n\'êtes pas autorisé à valider cette demande. Seul le N+2 du demandeur ou du bénéficiaire peut valider.');
             }
         }
         
-        $validated = $request->validate([
-            'action' => 'required|in:approuver,rejeter',
-            'comment_n2' => 'nullable|string|required_if:action,rejeter',
-            'signature_n2' => 'nullable|string',
-            'use_registered_signature' => 'nullable|boolean',
-        ]);
+        $validated = \App\Support\FormRequestResolver::validated($request, \App\Http\Requests\Habilitations\ValidateHabilitationN2Request::class);
 
         $signatureN2 = $this->requireHabilitationSignature($request, $profil, 'signature_n2');
 
@@ -990,6 +781,7 @@ class HabilitationController extends Controller
      */
     public function etape5(Habilitation $habilitation)
     {
+        $this->habilitationAccess->autoriserConsultationHabilitation($habilitation);
         $user = Auth::user();
         
         // Admin peut accéder à toutes les étapes
@@ -1067,12 +859,7 @@ class HabilitationController extends Controller
                 ->with('error', 'Le contrôle permanent ne peut pas valider tant que le N+2 n\'a pas validé la demande.');
         }
         
-        $validated = $request->validate([
-            'action' => 'required|in:approuver,rejeter',
-            'comment_control' => 'nullable|string|required_if:action,rejeter',
-            'signature_control' => 'nullable|string',
-            'use_registered_signature' => 'nullable|boolean',
-        ]);
+        $validated = \App\Support\FormRequestResolver::validated($request, \App\Http\Requests\Habilitations\ValidateHabilitationControlRequest::class);
 
         $signatureControl = $this->requireHabilitationSignature($request, $profil, 'signature_control');
 
@@ -1110,6 +897,7 @@ class HabilitationController extends Controller
      */
     public function etape6(Habilitation $habilitation)
     {
+        $this->habilitationAccess->autoriserConsultationHabilitation($habilitation);
         $user = Auth::user();
         // Admin et exécuteur IT peuvent accéder à cette étape
         if (!$user || (!$user->isAdmin() && !$user->isExecuteurIt())) {
@@ -1251,11 +1039,7 @@ class HabilitationController extends Controller
                 ->with('error', 'Cette demande n\'est pas prête pour l\'exécution.');
         }
 
-        $validated = $request->validate([
-            'comment_it' => 'nullable|string',
-            'notify_requester' => 'boolean',
-            'notify_n1' => 'boolean',
-        ]);
+        $validated = \App\Support\FormRequestResolver::validated($request, \App\Http\Requests\Habilitations\ExecuteHabilitationItRequest::class);
 
         $habilitation->update([
             'executor_it_id' => Auth::id() ?? null,
@@ -1281,22 +1065,31 @@ class HabilitationController extends Controller
     /**
      * Affiche les détails d'une demande d'habilitation
      */
+    /**
+     * L'édition générique n'existe pas : le workflow passe par les étapes.
+     */
+    public function edit(Habilitation $habilitation)
+    {
+        $this->habilitationAccess->autoriserConsultationHabilitation($habilitation);
+
+        if ($habilitation->status === 'draft') {
+            return redirect()->route('habilitations.etape2', $habilitation);
+        }
+
+        return redirect()->route('habilitations.show', $habilitation);
+    }
+
     public function show(Habilitation $habilitation)
     {
-        $user = Auth::user();
-        $profil = $user?->profil;
-        
+        $this->habilitationAccess->autoriserConsultationHabilitation($habilitation);
+
         $habilitation->load([
-            'requester',
-            'requester.nPlus1',
-            'requester.nPlus2',
-            'beneficiary',
-            'beneficiary.nPlus1',
-            'beneficiary.nPlus2',
-            'validatorN1',
-            'validatorControl',
-            'validatorN2',
-            'executorIt'
+            'requester:id,nom,prenom,matricule,n_plus_1_id,n_plus_2_id,filiale_id',
+            'beneficiary:id,nom,prenom,matricule,n_plus_1_id,n_plus_2_id,filiale_id',
+            'validatorN1:id,name',
+            'validatorControl:id,name',
+            'validatorN2:id,name',
+            'executorIt:id,name',
         ]);
 
         return Inertia::render('habilitations/Show', [
@@ -1345,6 +1138,8 @@ class HabilitationController extends Controller
      */
     public function downloadPdf(Habilitation $habilitation)
     {
+        $this->habilitationAccess->autoriserConsultationHabilitation($habilitation);
+
         // Vérifier que le contrôle a validé
         if (!$habilitation->validator_control_id || !$habilitation->validated_control_at) {
             return redirect()->route('habilitations.show', $habilitation->id)
@@ -1376,4 +1171,6 @@ class HabilitationController extends Controller
 
         return $dompdf->stream($filename);
     }
+
+
 }

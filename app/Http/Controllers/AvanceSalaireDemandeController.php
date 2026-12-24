@@ -2,18 +2,17 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\AvanceSalaireBareme;
 use App\Models\AvanceSalaireDemande;
 use App\Models\Profil;
+use App\Services\AvanceSalaireAccessService;
+use App\Services\AvanceSalaireBaremeService;
 use App\Services\AvanceSalaireCalculService;
 use App\Services\AvanceSalaireIntegrationExterneService;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
-use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -23,13 +22,15 @@ class AvanceSalaireDemandeController extends Controller
     public function __construct(
         private AvanceSalaireCalculService $calculService,
         private AvanceSalaireIntegrationExterneService $integrationExterneService,
+        private AvanceSalaireAccessService $avanceAccess,
+        private AvanceSalaireBaremeService $baremeService,
     ) {}
 
     public function index(Request $request): Response|RedirectResponse
     {
         $user = $request->user();
         $user->profilCollaborateurAssocie();
-        if (! $user->profil && ! $this->peutVoirSesDemandesAvanceSansProfil($user)) {
+        if (! $user->profil && ! $this->avanceAccess->peutVoirSesDemandesAvanceSansProfil($user)) {
             return redirect()->route('dashboard')->with('error', 'Un profil collaborateur est requis pour accéder aux avances sur salaire.');
         }
 
@@ -54,7 +55,7 @@ class AvanceSalaireDemandeController extends Controller
         $user = $request->user();
         $user->profilCollaborateurAssocie();
         if (! $user->profil) {
-            $message = $this->peutVoirSesDemandesAvanceSansProfil($user)
+            $message = $this->avanceAccess->peutVoirSesDemandesAvanceSansProfil($user)
                 ? 'Pour créer une demande d’avance, votre compte doit correspondre à une fiche collaborateur (même e-mail que dans l’enrôlement staff).'
                 : 'Un profil collaborateur est requis pour créer une demande d\'avance.';
 
@@ -93,30 +94,14 @@ class AvanceSalaireDemandeController extends Controller
         $user = $request->user();
         $user->profilCollaborateurAssocie();
         if (! $user->profil) {
-            $message = $this->peutVoirSesDemandesAvanceSansProfil($user)
+            $message = $this->avanceAccess->peutVoirSesDemandesAvanceSansProfil($user)
                 ? 'Pour créer une demande d’avance, votre compte doit correspondre à une fiche collaborateur (même e-mail que dans l’enrôlement staff).'
                 : 'Profil collaborateur requis.';
 
             return redirect()->route('avances-salaire.index')->with('error', $message);
         }
 
-        $typesKeys = array_keys($this->baremesMap());
-
-        $validated = $request->validate([
-            'type_avance' => ['required', Rule::in($typesKeys)],
-            'mode_paiement' => ['nullable', Rule::in(['par_mois', 'par_tranche'])],
-            'dates_tranches' => ['nullable', 'array', 'max:36'],
-            'dates_tranches.*' => ['nullable', 'date'],
-            'categorie_staff' => ['required', Rule::in(['non_cadre', 'cadre', 'emc'])],
-            'compte_staff' => ['nullable', 'string', 'max:64'],
-            'nombre_avance_en_cours' => ['nullable', 'integer', 'min:0', 'max:50'],
-            'montant' => ['required', 'numeric', 'min:1'],
-            'duree_mois' => ['required', 'integer', 'min:1', 'max:12'],
-            'date_premiere_echeance' => ['required', 'date'],
-            'salaire_net' => ['nullable', 'numeric', 'min:0'],
-            'salaire_domicilie' => ['nullable', 'boolean'],
-            'taux_interet_annuel_pct' => ['nullable', 'numeric', 'min:0', 'max:100'],
-        ]);
+        $validated = \App\Support\FormRequestResolver::validated($request, \App\Http\Requests\Avances\StoreAvanceSalaireDemandeRequest::class);
 
         $profil = $user->profil;
         $plafondPct = (float) config('avance_salaire.plafond_pct_defaut', 30);
@@ -192,7 +177,7 @@ class AvanceSalaireDemandeController extends Controller
 
     public function show(Request $request, AvanceSalaireDemande $avance_salaire_demande): Response|RedirectResponse
     {
-        $this->authorizeView($request->user(), $avance_salaire_demande);
+        $this->avanceAccess->authorizeView($request->user(), $avance_salaire_demande);
         $avance_salaire_demande->load([
             'rhDecidedBy:id,name',
             'financeDecidedBy:id,name',
@@ -231,16 +216,16 @@ class AvanceSalaireDemandeController extends Controller
             'canSoumettre' => $avance_salaire_demande->user_id === $request->user()->id
                 && $avance_salaire_demande->statut === AvanceSalaireDemande::STATUT_BROUILLON
                 && $avance_salaire_demande->eligible,
-            'canRh' => $this->canActRhOnDemande($request->user(), $avance_salaire_demande),
-            'canFinance' => $this->canActFinanceOnDemande($request->user(), $avance_salaire_demande),
-            'canReprendre' => $this->canReprendre($request->user(), $avance_salaire_demande),
-            'canMarquerPriseEnChargeRh' => $this->canMarquerPriseEnChargeRh($request->user(), $avance_salaire_demande),
-            'canTerminerTraitementRh' => $this->canTerminerTraitementRh($request->user(), $avance_salaire_demande),
-            'canSignerEmploye' => $avance_salaire_demande->user_id === $request->user()->id && $this->signatureDisponible($avance_salaire_demande),
-            'canSignerRh' => $this->canRh($request->user()) && $this->signatureDisponible($avance_salaire_demande),
-            'canSignerFinance' => $this->canAccesValidationFinance($request->user())
-                && $this->signatureDisponible($avance_salaire_demande)
-                && $this->circuitFinanceRequis($avance_salaire_demande),
+            'canRh' => $this->avanceAccess->canActRhOnDemande($request->user(), $avance_salaire_demande),
+            'canFinance' => $this->avanceAccess->canActFinanceOnDemande($request->user(), $avance_salaire_demande),
+            'canReprendre' => $this->avanceAccess->canReprendre($request->user(), $avance_salaire_demande),
+            'canMarquerPriseEnChargeRh' => $this->avanceAccess->canMarquerPriseEnChargeRh($request->user(), $avance_salaire_demande),
+            'canTerminerTraitementRh' => $this->avanceAccess->canTerminerTraitementRh($request->user(), $avance_salaire_demande),
+            'canSignerEmploye' => $avance_salaire_demande->user_id === $request->user()->id && $this->avanceAccess->signatureDisponible($avance_salaire_demande),
+            'canSignerRh' => $this->avanceAccess->canRh($request->user()) && $this->avanceAccess->signatureDisponible($avance_salaire_demande),
+            'canSignerFinance' => $this->avanceAccess->canAccesValidationFinance($request->user())
+                && $this->avanceAccess->signatureDisponible($avance_salaire_demande)
+                && $this->avanceAccess->circuitFinanceRequis($avance_salaire_demande),
         ]);
     }
 
@@ -251,23 +236,7 @@ class AvanceSalaireDemandeController extends Controller
             abort(403);
         }
 
-        $typesKeys = array_keys($this->baremesMap());
-
-        $validated = $request->validate([
-            'type_avance' => ['required', Rule::in($typesKeys)],
-            'mode_paiement' => ['nullable', Rule::in(['par_mois', 'par_tranche'])],
-            'dates_tranches' => ['nullable', 'array', 'max:36'],
-            'dates_tranches.*' => ['nullable', 'date'],
-            'categorie_staff' => ['required', Rule::in(['non_cadre', 'cadre', 'emc'])],
-            'compte_staff' => ['nullable', 'string', 'max:64'],
-            'nombre_avance_en_cours' => ['nullable', 'integer', 'min:0', 'max:50'],
-            'montant' => ['required', 'numeric', 'min:1'],
-            'duree_mois' => ['required', 'integer', 'min:1', 'max:12'],
-            'date_premiere_echeance' => ['required', 'date'],
-            'salaire_net' => ['nullable', 'numeric', 'min:0'],
-            'salaire_domicilie' => ['nullable', 'boolean'],
-            'taux_interet_annuel_pct' => ['nullable', 'numeric', 'min:0', 'max:100'],
-        ]);
+        $validated = \App\Support\FormRequestResolver::validated($request, \App\Http\Requests\Avances\StoreAvanceSalaireDemandeRequest::class);
 
         $avance_salaire_demande->loadMissing('profile');
         $profil = $avance_salaire_demande->profile;
@@ -405,7 +374,7 @@ class AvanceSalaireDemandeController extends Controller
 
     public function validationRh(Request $request): Response|RedirectResponse
     {
-        if (! $this->canRh($request->user())) {
+        if (! $this->avanceAccess->canRh($request->user())) {
             abort(403);
         }
 
@@ -434,7 +403,7 @@ class AvanceSalaireDemandeController extends Controller
 
     public function validationFinance(Request $request): Response|RedirectResponse
     {
-        if (! $this->canAccesValidationFinance($request->user())) {
+        if (! $this->avanceAccess->canAccesValidationFinance($request->user())) {
             abort(403);
         }
 
@@ -464,7 +433,7 @@ class AvanceSalaireDemandeController extends Controller
      */
     public function priseEnChargeRh(Request $request): Response|RedirectResponse
     {
-        if (! $this->canRh($request->user())) {
+        if (! $this->avanceAccess->canRh($request->user())) {
             abort(403);
         }
 
@@ -547,7 +516,7 @@ class AvanceSalaireDemandeController extends Controller
      */
     public function envoyerTemplateVersIntegrationExterne(Request $request): RedirectResponse
     {
-        if (! $this->canRh($request->user())) {
+        if (! $this->avanceAccess->canRh($request->user())) {
             abort(403);
         }
         if (! $this->integrationExterneService->estActive()) {
@@ -659,10 +628,10 @@ class AvanceSalaireDemandeController extends Controller
 
     public function marquerPriseEnChargeRh(Request $request, AvanceSalaireDemande $avance_salaire_demande): RedirectResponse
     {
-        if (! $this->canRh($request->user())) {
+        if (! $this->avanceAccess->canRh($request->user())) {
             abort(403);
         }
-        if ($this->isDemandeInitiator($request->user(), $avance_salaire_demande)) {
+        if ($this->avanceAccess->isDemandeInitiator($request->user(), $avance_salaire_demande)) {
             abort(403);
         }
         if (! in_array($avance_salaire_demande->statut, [
@@ -672,19 +641,7 @@ class AvanceSalaireDemandeController extends Controller
             return redirect()->back()->with('error', 'Seules les demandes en attente / en cours d’intégration peuvent être traitées via ce formulaire.');
         }
 
-        $validated = $request->validate([
-            'date_de_valeur' => ['nullable', 'date'],
-            'code_operation' => ['nullable', 'string', 'max:32'],
-            'libelle_ecriture' => ['nullable', 'string', 'max:255'],
-            'ligne_credite.no_compte' => ['nullable', 'string', 'max:64'],
-            'ligne_credite.sens' => ['nullable', Rule::in(['credite', 'debute'])],
-            'ligne_credite.montant' => ['nullable', 'numeric', 'min:0'],
-            'ligne_credite.code_agence' => ['nullable', 'string', 'max:255'],
-            'ligne_debute.no_compte' => ['nullable', 'string', 'max:64'],
-            'ligne_debute.sens' => ['nullable', Rule::in(['credite', 'debute'])],
-            'ligne_debute.montant' => ['nullable', 'numeric', 'min:0'],
-            'ligne_debute.code_agence' => ['nullable', 'string', 'max:255'],
-        ]);
+        $validated = \App\Support\FormRequestResolver::validated($request, \App\Http\Requests\Avances\IntegrerAvanceSalaireRequest::class);
         $user = $request->user();
         $avance_salaire_demande->loadMissing('profile');
 
@@ -921,10 +878,10 @@ class AvanceSalaireDemandeController extends Controller
 
     public function integrationRhForm(Request $request, AvanceSalaireDemande $avance_salaire_demande): Response|RedirectResponse
     {
-        if (! $this->canRh($request->user())) {
+        if (! $this->avanceAccess->canRh($request->user())) {
             abort(403);
         }
-        if ($this->isDemandeInitiator($request->user(), $avance_salaire_demande)) {
+        if ($this->avanceAccess->isDemandeInitiator($request->user(), $avance_salaire_demande)) {
             abort(403);
         }
         if (! in_array($avance_salaire_demande->statut, [
@@ -979,10 +936,10 @@ class AvanceSalaireDemandeController extends Controller
 
     public function terminerTraitementRh(Request $request, AvanceSalaireDemande $avance_salaire_demande): RedirectResponse
     {
-        if (! $this->canRh($request->user())) {
+        if (! $this->avanceAccess->canRh($request->user())) {
             abort(403);
         }
-        if ($this->isDemandeInitiator($request->user(), $avance_salaire_demande)) {
+        if ($this->avanceAccess->isDemandeInitiator($request->user(), $avance_salaire_demande)) {
             abort(403);
         }
         if ($avance_salaire_demande->statut !== AvanceSalaireDemande::STATUT_EN_COURS_TRAITEMENT) {
@@ -1010,15 +967,11 @@ class AvanceSalaireDemandeController extends Controller
 
     public function decisionRh(Request $request, AvanceSalaireDemande $avance_salaire_demande): RedirectResponse
     {
-        if (! $this->canActRhOnDemande($request->user(), $avance_salaire_demande)) {
+        if (! $this->avanceAccess->canActRhOnDemande($request->user(), $avance_salaire_demande)) {
             abort(403);
         }
 
-        $validated = $request->validate([
-            'decision' => ['required', 'in:approuve,rejete,attente'],
-            'commentaire' => ['nullable', 'string', 'max:2000'],
-            'suite_rh' => ['nullable', 'in:cloture_rh,transmettre_cfo,transmettre_md'],
-        ]);
+        $validated = \App\Support\FormRequestResolver::validated($request, \App\Http\Requests\Avances\DecisionRhAvanceSalaireRequest::class);
 
         if ($validated['decision'] === 'approuve') {
             $suite = $validated['suite_rh'] ?? null;
@@ -1040,14 +993,11 @@ class AvanceSalaireDemandeController extends Controller
 
     public function decisionFinance(Request $request, AvanceSalaireDemande $avance_salaire_demande): RedirectResponse
     {
-        if (! $this->canActFinanceOnDemande($request->user(), $avance_salaire_demande)) {
+        if (! $this->avanceAccess->canActFinanceOnDemande($request->user(), $avance_salaire_demande)) {
             abort(403);
         }
 
-        $validated = $request->validate([
-            'decision' => ['required', 'in:approuve,rejete,attente'],
-            'commentaire' => ['nullable', 'string', 'max:2000'],
-        ]);
+        $validated = \App\Support\FormRequestResolver::validated($request, \App\Http\Requests\Avances\DecisionFinanceAvanceSalaireRequest::class);
 
         return $this->applyFinanceDecision($avance_salaire_demande, $request->user(), $validated['decision'], $validated['commentaire'] ?? null);
     }
@@ -1060,10 +1010,10 @@ class AvanceSalaireDemandeController extends Controller
 
         $user = $request->user();
         $prev = $avance_salaire_demande->statut_avant_attente;
-        if ($prev === AvanceSalaireDemande::STATUT_SOUMISE && ! $this->canRh($user)) {
+        if ($prev === AvanceSalaireDemande::STATUT_SOUMISE && ! $this->avanceAccess->canRh($user)) {
             abort(403);
         }
-        if ($prev === AvanceSalaireDemande::STATUT_EN_VALIDATION_FINANCE && ! $this->canAccesValidationFinance($user)) {
+        if ($prev === AvanceSalaireDemande::STATUT_EN_VALIDATION_FINANCE && ! $this->avanceAccess->canAccesValidationFinance($user)) {
             abort(403);
         }
 
@@ -1077,12 +1027,9 @@ class AvanceSalaireDemandeController extends Controller
 
     public function signer(Request $request, AvanceSalaireDemande $avance_salaire_demande): RedirectResponse
     {
-        $this->authorizeView($request->user(), $avance_salaire_demande);
+        $this->avanceAccess->authorizeView($request->user(), $avance_salaire_demande);
 
-        $validated = $request->validate([
-            'type' => ['required', Rule::in(['employe', 'rh', 'finance'])],
-            'signature' => ['required', 'string', 'max:65000', 'regex:/^data:image\/(png|jpe?g|webp);base64,/'],
-        ]);
+        $validated = \App\Support\FormRequestResolver::validated($request, \App\Http\Requests\Avances\SignerAvanceSalaireRequest::class);
 
         $type = $validated['type'];
         $user = $request->user();
@@ -1091,19 +1038,19 @@ class AvanceSalaireDemandeController extends Controller
             abort(403);
         }
 
-        if ($type === 'rh' && ! $this->canRh($user)) {
+        if ($type === 'rh' && ! $this->avanceAccess->canRh($user)) {
             abort(403);
         }
 
-        if ($type === 'finance' && ! $this->canAccesValidationFinance($user)) {
+        if ($type === 'finance' && ! $this->avanceAccess->canAccesValidationFinance($user)) {
             abort(403);
         }
 
-        if (! $this->signatureDisponible($avance_salaire_demande)) {
+        if (! $this->avanceAccess->signatureDisponible($avance_salaire_demande)) {
             return redirect()->back()->with('error', 'La signature est disponible après décision sur la demande.');
         }
 
-        if ($type === 'finance' && ! $this->circuitFinanceRequis($avance_salaire_demande)) {
+        if ($type === 'finance' && ! $this->avanceAccess->circuitFinanceRequis($avance_salaire_demande)) {
             return redirect()->back()->with('error', 'Aucune signature CFO / MD n’est requise pour cette demande.');
         }
 
@@ -1122,39 +1069,6 @@ class AvanceSalaireDemandeController extends Controller
         return redirect()->back()->with('success', 'Signature enregistrée.');
     }
 
-    private function canReprendre(\App\Models\User $user, AvanceSalaireDemande $demande): bool
-    {
-        if ($demande->statut !== AvanceSalaireDemande::STATUT_EN_ATTENTE || ! $demande->statut_avant_attente) {
-            return false;
-        }
-        if ($demande->statut_avant_attente === AvanceSalaireDemande::STATUT_SOUMISE) {
-            return $this->canRh($user) && ! $this->isDemandeInitiator($user, $demande);
-        }
-        if ($demande->statut_avant_attente === AvanceSalaireDemande::STATUT_EN_VALIDATION_FINANCE) {
-            return $this->canAccesValidationFinance($user) && ! $this->isDemandeInitiator($user, $demande);
-        }
-
-        return false;
-    }
-
-    private function circuitFinanceRequis(AvanceSalaireDemande $demande): bool
-    {
-        return in_array($demande->rh_niveau_finance, ['cfo', 'md'], true)
-            || $demande->finance_decided_at !== null
-            || $demande->cfo_validated_at !== null
-            || $demande->md_validated_at !== null;
-    }
-
-    private function signatureDisponible(AvanceSalaireDemande $demande): bool
-    {
-        return in_array($demande->statut, [
-            AvanceSalaireDemande::STATUT_APPROUVEE,
-            AvanceSalaireDemande::STATUT_EN_ATTENTE_PRISE_EN_CHARGE,
-            AvanceSalaireDemande::STATUT_EN_COURS_TRAITEMENT,
-            AvanceSalaireDemande::STATUT_TERMINEE,
-            AvanceSalaireDemande::STATUT_REJETEE,
-        ], true);
-    }
 
     private function applyRhDecision(AvanceSalaireDemande $demande, \App\Models\User $user, string $decision, ?string $commentaire, ?string $suiteRh = null): RedirectResponse
     {
@@ -1318,134 +1232,6 @@ class AvanceSalaireDemandeController extends Controller
         });
     }
 
-    /** Tout utilisateur connecté peut consulter « Mes demandes » même sans profil lié (liste filtrée sur user_id). */
-    private function peutVoirSesDemandesAvanceSansProfil(\App\Models\User $user): bool
-    {
-        return $user->exists;
-    }
-
-    private function isDemandeInitiator(\App\Models\User $user, AvanceSalaireDemande $demande): bool
-    {
-        return (int) $demande->user_id === (int) $user->id;
-    }
-
-    private function canActRhOnDemande(\App\Models\User $user, AvanceSalaireDemande $demande): bool
-    {
-        return $this->canRh($user)
-            && $this->demandeEnFileRh($demande)
-            && ! $this->isDemandeInitiator($user, $demande);
-    }
-
-    private function canActFinanceOnDemande(\App\Models\User $user, AvanceSalaireDemande $demande): bool
-    {
-        if (! $this->demandeEnFileFinance($demande) || $this->isDemandeInitiator($user, $demande)) {
-            return false;
-        }
-        if ($user->isAdmin()) {
-            return true;
-        }
-        $niveau = $demande->rh_niveau_finance;
-        if ($niveau === 'md' && $demande->cfo_validated_at !== null) {
-            return $user->isMd();
-        }
-        if ($niveau === 'md' && $demande->cfo_validated_at === null) {
-            return $user->isFinance();
-        }
-
-        return $user->isFinance();
-    }
-
-    /** Accès file / pages validation finance (CFO et MD). */
-    private function canAccesValidationFinance(\App\Models\User $user): bool
-    {
-        return $user->isAdmin() || $user->isFinance() || $user->isMd();
-    }
-
-    private function canMarquerPriseEnChargeRh(\App\Models\User $user, AvanceSalaireDemande $demande): bool
-    {
-        return $this->canRh($user)
-            && ! $this->isDemandeInitiator($user, $demande)
-            && $demande->statut === AvanceSalaireDemande::STATUT_EN_ATTENTE_PRISE_EN_CHARGE;
-    }
-
-    private function canTerminerTraitementRh(\App\Models\User $user, AvanceSalaireDemande $demande): bool
-    {
-        return $this->canRh($user)
-            && ! $this->isDemandeInitiator($user, $demande)
-            && $demande->statut === AvanceSalaireDemande::STATUT_EN_COURS_TRAITEMENT;
-    }
-
-    private function canRh(\App\Models\User $user): bool
-    {
-        return $user->isAdmin() || $user->isRh();
-    }
-
-    private function demandeEnFileRh(AvanceSalaireDemande $demande): bool
-    {
-        if ($demande->statut === AvanceSalaireDemande::STATUT_SOUMISE) {
-            return true;
-        }
-        if ($demande->statut === AvanceSalaireDemande::STATUT_EN_ATTENTE
-            && $demande->statut_avant_attente === AvanceSalaireDemande::STATUT_SOUMISE) {
-            return true;
-        }
-
-        return false;
-    }
-
-    private function demandeEnFileFinance(AvanceSalaireDemande $demande): bool
-    {
-        if ($demande->statut === AvanceSalaireDemande::STATUT_EN_VALIDATION_FINANCE) {
-            return true;
-        }
-        if ($demande->statut === AvanceSalaireDemande::STATUT_EN_ATTENTE
-            && $demande->statut_avant_attente === AvanceSalaireDemande::STATUT_EN_VALIDATION_FINANCE) {
-            return true;
-        }
-
-        return false;
-    }
-
-    private function authorizeView(\App\Models\User $user, AvanceSalaireDemande $demande): void
-    {
-        $user->profilCollaborateurAssocie();
-
-        if ($user->isAdmin()) {
-            return;
-        }
-        if ($user->profil && $demande->profile_id === $user->profil->id) {
-            return;
-        }
-        if ($this->canRh($user) && $this->demandeEnFileRh($demande)) {
-            return;
-        }
-        if ($this->canAccesValidationFinance($user) && $this->demandeEnFileFinance($demande)) {
-            return;
-        }
-        if ($this->canRh($user) && in_array($demande->statut, [
-            AvanceSalaireDemande::STATUT_EN_VALIDATION_FINANCE,
-            AvanceSalaireDemande::STATUT_APPROUVEE,
-            AvanceSalaireDemande::STATUT_EN_ATTENTE_PRISE_EN_CHARGE,
-            AvanceSalaireDemande::STATUT_EN_COURS_TRAITEMENT,
-            AvanceSalaireDemande::STATUT_TERMINEE,
-            AvanceSalaireDemande::STATUT_REJETEE,
-            AvanceSalaireDemande::STATUT_EN_ATTENTE,
-        ], true)) {
-            return;
-        }
-        if ($this->canAccesValidationFinance($user) && in_array($demande->statut, [
-            AvanceSalaireDemande::STATUT_APPROUVEE,
-            AvanceSalaireDemande::STATUT_EN_ATTENTE_PRISE_EN_CHARGE,
-            AvanceSalaireDemande::STATUT_EN_COURS_TRAITEMENT,
-            AvanceSalaireDemande::STATUT_TERMINEE,
-            AvanceSalaireDemande::STATUT_REJETEE,
-            AvanceSalaireDemande::STATUT_EN_ATTENTE,
-        ], true)) {
-            return;
-        }
-
-        abort(403);
-    }
 
     private function libelleEtapeFinance(AvanceSalaireDemande $d): ?string
     {
@@ -1538,37 +1324,7 @@ class AvanceSalaireDemandeController extends Controller
      */
     private function baremesMap(): array
     {
-        if (Schema::hasTable('avance_salaire_baremes')) {
-            $rows = AvanceSalaireBareme::query()
-                ->where('is_active', true)
-                ->orderBy('sort_order')
-                ->orderBy('id')
-                ->get();
-
-            if ($rows->isNotEmpty()) {
-                $mapped = [];
-                foreach ($rows as $row) {
-                    $mapped[$row->key] = [
-                        'label' => $row->label,
-                        'compte_charge' => $row->compte_charge ?? '',
-                        'code_operation' => $row->code_operation ?? '',
-                        'duree_max_mois' => (int) $row->duree_max_mois,
-                        'plafonds' => [
-                            'non_cadre' => (int) $row->plafond_non_cadre,
-                            'cadre' => (int) $row->plafond_cadre,
-                            'emc' => (int) $row->plafond_emc,
-                        ],
-                    ];
-                }
-
-                return $mapped;
-            }
-        }
-
-        /** @var array<string, array{label: string, compte_charge: string, duree_max_mois: int, plafonds: array<string, int>}> $fallback */
-        $fallback = config('avance_salaire.types', []);
-
-        return $fallback;
+        return $this->baremeService->map();
     }
 
     /**

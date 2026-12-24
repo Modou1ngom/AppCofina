@@ -13,8 +13,12 @@ class ProfilPointageController extends Controller
 {
     public function index(): Response
     {
-        $profils = Profil::query()
-            ->where('pointage_statut', Profil::POINTAGE_EN_ATTENTE)
+        $user = Auth::user();
+        $query = Profil::query()
+            ->where('pointage_statut', Profil::POINTAGE_EN_ATTENTE);
+        $user?->applyFilialeScopeToQuery($query);
+
+        $profils = $query
             ->latest()
             ->get()
             ->map(fn (Profil $profil) => [
@@ -30,8 +34,6 @@ class ProfilPointageController extends Controller
             ])
             ->values();
 
-        $user = Auth::user();
-
         return Inertia::render('profils/Pointage', [
             'profils' => $profils,
             'peutConfirmer' => $user !== null && ($user->isAdmin() || $user->isExecuteurIt()),
@@ -44,6 +46,10 @@ class ProfilPointageController extends Controller
 
         if ($user === null || (! $user->isAdmin() && ! $user->isExecuteurIt())) {
             abort(403, 'Seul l\'IT peut confirmer la prise en charge du pointage.');
+        }
+
+        if (! $user->canAccessFiliale($profil->filiale_id ? (int) $profil->filiale_id : null)) {
+            abort(403, 'Vous n\'avez pas accès à ce profil.');
         }
 
         if ($profil->pointage_statut !== Profil::POINTAGE_EN_ATTENTE) {

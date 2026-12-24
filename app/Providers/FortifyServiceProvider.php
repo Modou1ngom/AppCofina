@@ -5,9 +5,9 @@ namespace App\Providers;
 use App\Actions\Fortify\CreateNewUser;
 use App\Actions\Fortify\ResetUserPassword;
 use App\Models\User;
+use App\Services\AuditLogger;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\RateLimiter;
@@ -15,7 +15,8 @@ use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
-use Laravel\Fortify\Events\Login;
+use Illuminate\Auth\Events\Login;
+use Laravel\Fortify\Events\TwoFactorAuthenticationChallenged;
 use Laravel\Fortify\Features;
 use Laravel\Fortify\Fortify;
 
@@ -38,7 +39,7 @@ class FortifyServiceProvider extends ServiceProvider
         $this->configureViews();
         $this->configureRateLimiting();
         $this->configureAuthentication();
-        $this->configureTwoFactorRedirect();
+        $this->configureAuditEvents();
     }
 
     /**
@@ -96,6 +97,10 @@ class FortifyServiceProvider extends ServiceProvider
 
             return Limit::perMinute(5)->by($throttleKey);
         });
+
+        RateLimiter::for('api', function (Request $request) {
+            return Limit::perMinute(60)->by($request->ip());
+        });
     }
 
     /**
@@ -104,24 +109,38 @@ class FortifyServiceProvider extends ServiceProvider
     private function configureAuthentication(): void
     {
         Fortify::authenticateUsing(function (Request $request) {
-            // Récupérer l'utilisateur par email
             $user = User::where('email', $request->email)->first();
-            
+
             if ($user) {
-                // Vérifier si l'utilisateur est actif
-                if (!$user->is_active) {
+                if (! $user->is_active) {
+                    app(AuditLogger::class)->log(
+                        'auth.login_denied',
+                        $user,
+                        null,
+                        null,
+                        'Connexion refusée : compte désactivé',
+                        $user->id,
+                    );
+
                     throw ValidationException::withMessages([
                         'email' => 'Votre compte utilisateur a été désactivé. Vous ne pouvez pas vous connecter. Veuillez contacter votre administrateur système pour réactiver votre compte.',
                     ]);
                 }
 
-                // Vérifier le mot de passe directement avec Hash::check
                 if (Hash::check($request->password, $user->password)) {
                     return $user;
                 }
             }
 
-            // Si l'authentification échoue, lancer une exception de validation avec un message en français
+            app(AuditLogger::class)->log(
+                'auth.login_failed',
+                $user,
+                null,
+                ['email' => $request->input('email')],
+                'Échec d\'authentification',
+                $user?->id,
+            );
+
             throw ValidationException::withMessages([
                 'email' => 'Ces identifiants ne correspondent à aucun compte.',
             ]);
@@ -129,43 +148,30 @@ class FortifyServiceProvider extends ServiceProvider
     }
 
     /**
-     * Configure le comportement du 2FA pour les utilisateurs qui doivent changer leur mot de passe.
+     * Journalise les connexions réussies sans contourner le 2FA.
      */
-    private function configureTwoFactorRedirect(): void
+    private function configureAuditEvents(): void
     {
-        // Écouter l'événement de connexion pour contourner le 2FA si nécessaire
         Event::listen(Login::class, function (Login $event) {
-            $user = $event->user;
-            
-            // Si l'utilisateur doit changer son mot de passe, supprimer le login.id
-            // pour éviter que Fortify ne redirige vers le challenge 2FA
-            if ($user->must_change_password) {
-                request()->session()->forget('login.id');
-            }
+            app(AuditLogger::class)->log(
+                'auth.login',
+                $event->user,
+                null,
+                null,
+                'Connexion réussie',
+                $event->user->id,
+            );
         });
 
-        // Personnaliser la vue du challenge 2FA pour rediriger si l'utilisateur doit changer son mot de passe
-        Fortify::twoFactorChallengeView(function (Request $request) {
-            // Vérifier si l'utilisateur est en cours de connexion et doit changer son mot de passe
-            if ($request->session()->has('login.id')) {
-                $userId = $request->session()->get('login.id');
-                $user = User::find($userId);
-                
-                if ($user && $user->must_change_password) {
-                    // Authentifier l'utilisateur directement et le rediriger
-                    Auth::login($user);
-                    $request->session()->forget('login.id');
-                    return redirect()->route('password.change');
-                }
-            }
-            
-            // Si l'utilisateur est déjà authentifié et doit changer son mot de passe
-            if (Auth::check() && Auth::user()->must_change_password) {
-                return redirect()->route('password.change');
-            }
-            
-            // Sinon, afficher la vue normale du challenge 2FA
-            return Inertia::render('auth/TwoFactorChallenge');
+        Event::listen(TwoFactorAuthenticationChallenged::class, function (TwoFactorAuthenticationChallenged $event) {
+            app(AuditLogger::class)->log(
+                'auth.2fa_challenged',
+                $event->user,
+                null,
+                null,
+                'Challenge 2FA présenté',
+                $event->user->id,
+            );
         });
     }
 }

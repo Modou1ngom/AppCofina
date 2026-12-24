@@ -88,6 +88,11 @@ const mainNavItems = computed<NavItem[]>(() => {
                 icon: ShieldCheck,
             },
             {
+                title: 'Journal d\'audit',
+                href: '/security/audit-logs',
+                icon: ShieldCheck,
+            },
+            {
                 title: 'Directions',
                 href: '/directions',
                 icon: Landmark,
@@ -178,6 +183,14 @@ const mainNavItems = computed<NavItem[]>(() => {
             title: 'Suivi signature',
             href: '/suivi-signature/mes-personnes-liees',
             icon: Network,
+        });
+    }
+
+    if (auth.value?.isAudit && !auth.value?.isAdmin) {
+        items.push({
+            title: 'Journal d\'audit',
+            href: '/security/audit-logs',
+            icon: ShieldCheck,
         });
     }
 

@@ -60,6 +60,7 @@ export interface TableauStructureDonnees {
     annee_precedente: number;
     annees: number[];
     peut_voir_salaire: boolean;
+    peut_voir_performance: boolean;
     kpis: {
         collaborateurs: number;
         collaborateurs_variation: number | null;

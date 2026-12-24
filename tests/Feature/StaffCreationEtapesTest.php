@@ -743,6 +743,82 @@ test('un gestionnaire rh ne peut pas deleguer la remuneration', function () {
         ->assertForbidden();
 });
 
+test('lit gere les profils sans les salaires ni les evaluations', function () {
+    $it = utilisateurAvecRoles(['it']);
+    $filiale = Filiale::query()->create([
+        'nom' => 'Cofina IT Profils',
+        'actif' => true,
+    ]);
+    $profil = Profil::query()->create([
+        'matricule' => 'T-IT-1',
+        'prenom' => 'Awa',
+        'nom' => 'Ba',
+        'statut' => 'actif',
+        'filiale_id' => $filiale->id,
+    ]);
+
+    $this->actingAs($it)
+        ->get(route('profils.index'))
+        ->assertOk()
+        ->assertInertia(fn (Assert $page) => $page->component('profils/Index'));
+
+    $this->get(route('profils.create'))->assertOk();
+    $this->get(route('profils.show', $profil))
+        ->assertOk()
+        ->assertInertia(fn (Assert $page) => $page
+            ->where('peutGerer', true)
+            ->missing('profil.remunerations.0')
+            ->missing('profil.evaluations.0')
+        );
+    $this->get(route('profils.edit', $profil))->assertOk();
+    $this->get(route('profils.import'))->assertOk();
+    $this->get(route('profils.mouvements.index'))->assertOk();
+    $this->get(route('profils.remunerations.import'))->assertForbidden();
+    $this->get(route('profils.performances.import'))->assertForbidden();
+    $this->get(route('profils.documents.a-valider'))->assertForbidden();
+});
+
+test('la modification accepte un mode de travail importe en toutes lettres', function () {
+    $user = utilisateurAvecRoles(['responsable_rh']);
+    $profil = Profil::query()->create([
+        'matricule' => 'T-MODE-1',
+        'prenom' => 'Racky',
+        'nom' => 'Ndoye',
+        'email' => 'racky.mode@cofina.test',
+        'statut' => 'actif',
+        'type_contrat' => 'CDI',
+        'mode_travail' => 'Présentiel',
+        'statut_professionnel' => 'Titulaire',
+        'date_entree' => '2026-09-21',
+    ]);
+
+    $this->withoutVite()
+        ->actingAs($user)
+        ->get(route('profils.edit', $profil))
+        ->assertOk()
+        ->assertInertia(fn (Assert $page) => $page
+            ->component('profils/Edit')
+            ->where('profil.mode_travail', 'presentiel')
+            ->where('profil.statut_professionnel', 'actif')
+        );
+
+    $this->actingAs($user)
+        ->put(route('profils.update', $profil), [
+            'nom' => 'Ndoye',
+            'prenom' => 'Racky',
+            'matricule' => 'T-MODE-1',
+            'email' => 'racky.mode@cofina.test',
+            'type_contrat' => 'CDI',
+            'mode_travail' => 'Présentiel',
+            'statut_professionnel' => 'Titulaire',
+            'date_entree' => '2026-09-21',
+        ])
+        ->assertRedirect(route('profils.show', $profil));
+
+    expect($profil->fresh()->mode_travail)->toBe('presentiel')
+        ->and($profil->fresh()->statut_professionnel)->toBe('actif');
+});
+
 test('un administrateur ne peut pas deleguer la remuneration', function () {
     $admin = utilisateurAvecRoles(['admin']);
     $filiale = Filiale::query()->create([

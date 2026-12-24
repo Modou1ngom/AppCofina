@@ -9,6 +9,12 @@ import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { getInitials } from '@/composables/useInitials';
 import { ref, computed } from 'vue';
 import { Code, Eye, Pencil, Trash2, RefreshCw, Lock, Unlock } from 'lucide-vue-next';
+import ListeFiltres from '@/components/ListeFiltres.vue';
+
+import { useAppDialog } from '@/composables/useAppDialog';
+
+
+const { confirmer: confirmerDialogue } = useAppDialog();
 
 interface User {
     id: number;
@@ -51,6 +57,7 @@ interface Props {
 
 const props = defineProps<Props>();
 
+const filtresOuverts = ref(typeof window !== 'undefined' && window.location.search.length > 1);
 const filters = ref({
     environnement: '',
     departement: '',
@@ -77,17 +84,17 @@ const totalItems = computed(() => {
     return total;
 });
 const perPage = computed(() => {
-    return props.users.per_page || props.users.meta?.per_page || 5;
+    return props.users.per_page || props.users.meta?.per_page || 15;
 });
 
-const deleteUser = (id: number) => {
-    if (confirm('Êtes-vous sûr de vouloir supprimer cet utilisateur ?')) {
+const deleteUser = async (id: number) => {
+    if (await confirmerDialogue('Êtes-vous sûr de vouloir supprimer cet utilisateur ?')) {
         router.delete(`/users/${id}`);
     }
 };
 
-const toggleUser = (id: number) => {
-    if (confirm('Êtes-vous sûr de vouloir changer le statut de cet utilisateur ?')) {
+const toggleUser = async (id: number) => {
+    if (await confirmerDialogue('Êtes-vous sûr de vouloir changer le statut de cet utilisateur ?')) {
         router.post(`/users/${id}/toggle`, {}, {
             preserveScroll: true,
             preserveState: true,
@@ -257,11 +264,14 @@ const handleSort = (column: string, direction: 'asc' | 'desc') => {
 
     <AppLayout :breadcrumbs="breadcrumbs">
         <div class="flex flex-col gap-4 sm:gap-6 p-4 sm:p-6">
-            <h1 class="text-2xl sm:text-3xl font-bold text-gray-900">Liste des utilisateurs</h1>
+            <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <h1 class="text-2xl sm:text-3xl font-bold text-gray-900">Liste des utilisateurs</h1>
+                <Link href="/users/create">
+                    <Button class="bg-[#9F1239] hover:bg-[#881337] w-full sm:w-auto">+ Nouveau</Button>
+                </Link>
+            </div>
 
-            <!-- Section Filtres -->
-            <div class="rounded-lg border border-gray-200 bg-white p-4 sm:p-6">
-                <h2 class="mb-4 text-base font-semibold text-gray-700">Filtres</h2>
+            <ListeFiltres v-model="filtresOuverts">
                 <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                     <div>
                         <label class="mb-1.5 block text-base font-medium text-gray-700">Environnement</label>
@@ -280,7 +290,7 @@ const handleSort = (column: string, direction: 'asc' | 'desc') => {
                         </select>
                     </div>
                     <div>
-                        <label class="mb-1.5 block text-base font-medium text-gray-700">Departement</label>
+                        <label class="mb-1.5 block text-base font-medium text-gray-700">Département</label>
                         <select
                             v-model="filters.departement"
                             class="flex h-9 w-full rounded-md border border-gray-300 bg-white px-3 py-1 text-base text-gray-900 shadow-sm transition-[color,box-shadow] outline-none focus-visible:border-gray-400 focus-visible:ring-1 focus-visible:ring-gray-400"
@@ -296,7 +306,7 @@ const handleSort = (column: string, direction: 'asc' | 'desc') => {
                         </select>
                     </div>
                     <div>
-                        <label class="mb-1.5 block text-base font-medium text-gray-700">Role</label>
+                        <label class="mb-1.5 block text-base font-medium text-gray-700">Rôle</label>
                         <select
                             v-model="filters.role"
                             class="flex h-9 w-full rounded-md border border-gray-300 bg-white px-3 py-1 text-base text-gray-900 shadow-sm transition-[color,box-shadow] outline-none focus-visible:border-gray-400 focus-visible:ring-1 focus-visible:ring-gray-400"
@@ -364,18 +374,15 @@ const handleSort = (column: string, direction: 'asc' | 'desc') => {
                         @keyup.enter="applyFilters"
                     />
                     <div class="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
-                        <Button @click="applyFilters" class="bg-blue-600 hover:bg-blue-700 w-full sm:w-auto">
+                        <Button @click="applyFilters" class="bg-[#9F1239] hover:bg-[#881337] w-full sm:w-auto">
                             Appliquer les filtres
                         </Button>
                         <Button variant="outline" @click="() => { filters.environnement = ''; filters.departement = ''; filters.role = ''; filters.agence = ''; filters.profil = ''; filters.activation = ''; filters.search = ''; applyFilters(); }" class="border-gray-300 w-full sm:w-auto">
                             Réinitialiser
                         </Button>
-                        <Link href="/users/create" class="w-full sm:w-auto">
-                            <Button class="bg-purple-600 hover:bg-purple-700 w-full sm:w-auto">+ Nouveau</Button>
-                        </Link>
                     </div>
                 </div>
-            </div>
+            </ListeFiltres>
 
             <DataTable
                 :headers="columns"

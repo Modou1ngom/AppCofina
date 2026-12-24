@@ -18,12 +18,13 @@ class DepartementController extends Controller
      */
     public function index(Request $request)
     {
-        $perPage = (int) $request->get('per_page', 5);
+        $perPage = (int) $request->get('per_page', 15);
         $departements = Departement::with('responsable:id,prenom,nom,matricule')->orderBy('nom')->paginate($perPage);
+        $tableau = app(StructureTableau::class);
+        $user = $request->user();
 
-        // Compter le nombre de profils par département
-        $departements->each(function ($departement) {
-            $departement->profils_count = Profil::where('departement', $departement->nom)->count();
+        $departements->getCollection()->each(function ($departement) use ($tableau, $user) {
+            $departement->profils_count = $user ? $tableau->effectifDepartement($departement, $user) : 0;
         });
 
         return Inertia::render('departements/Index', [
@@ -39,7 +40,7 @@ class DepartementController extends Controller
     {
         $this->autoriserAdministration();
         return Inertia::render('departements/Create', [
-            'directions' => Direction::query()->where('actif', true)->orderBy('nom')->get(['id', 'nom']),
+            'directions' => $this->directionsChoix(),
             'profils' => $this->profilsChoix(),
         ]);
     }
@@ -52,7 +53,7 @@ class DepartementController extends Controller
         $this->autoriserAdministration();
         $validated = $request->validate([
             'nom' => 'required|string|max:255|unique:departements,nom',
-            'direction_id' => 'required|exists:directions,id',
+            'direction_id' => $this->regleDirection(),
             'description' => 'nullable|string',
             'actif' => 'required|in:actif,inactif',
             'responsable_departement_id' => 'required|exists:profiles,id',
@@ -61,12 +62,9 @@ class DepartementController extends Controller
             'responsable_departement_id.required' => 'Choisissez le responsable du département.',
         ]);
 
-        $direction = $this->directionChoisie($validated['direction_id']);
-
         Departement::create([
             'nom' => $validated['nom'],
-            'direction_id' => $direction->id,
-            'direction' => $direction->nom,
+            ...$this->rattachementDirection((int) $validated['direction_id']),
             'description' => $validated['description'] ?? null,
             'actif' => $validated['actif'] === 'actif',
             'responsable_departement_id' => $validated['responsable_departement_id'],
@@ -104,7 +102,7 @@ class DepartementController extends Controller
 
         return Inertia::render('departements/Edit', [
             'departement' => $departement,
-            'directions' => Direction::query()->where('actif', true)->orderBy('nom')->get(['id', 'nom']),
+            'directions' => $this->directionsChoix(),
             'profils' => $this->profilsChoix(),
         ]);
     }
@@ -117,7 +115,7 @@ class DepartementController extends Controller
         $this->autoriserAdministration();
         $validated = $request->validate([
             'nom' => 'required|string|max:255|unique:departements,nom,'.$departement->id,
-            'direction_id' => 'required|exists:directions,id',
+            'direction_id' => $this->regleDirection(),
             'description' => 'nullable|string',
             'actif' => 'required|in:actif,inactif',
             'responsable_departement_id' => 'required|exists:profiles,id',
@@ -126,12 +124,9 @@ class DepartementController extends Controller
             'responsable_departement_id.required' => 'Choisissez le responsable du département.',
         ]);
 
-        $direction = $this->directionChoisie($validated['direction_id']);
-
         $departement->update([
             'nom' => $validated['nom'],
-            'direction_id' => $direction->id,
-            'direction' => $direction->nom,
+            ...$this->rattachementDirection((int) $validated['direction_id']),
             'description' => $validated['description'] ?? null,
             'actif' => $validated['actif'] === 'actif',
             'responsable_departement_id' => $validated['responsable_departement_id'],
@@ -152,9 +147,61 @@ class DepartementController extends Controller
         return $query->orderBy('nom')->get(['id', 'nom', 'prenom', 'matricule']);
     }
 
-    private function directionChoisie(int $directionId): Direction
+    /**
+     * @return list<array{id: int, nom: string}>
+     */
+    private function directionsChoix(): array
     {
-        return Direction::query()->findOrFail($directionId);
+        $directions = Direction::query()
+            ->where('actif', true)
+            ->orderBy('nom')
+            ->get(['id', 'nom'])
+            ->map(fn (Direction $direction) => ['id' => $direction->id, 'nom' => $direction->nom])
+            ->all();
+
+        array_unshift($directions, ['id' => 0, 'nom' => 'GENERALE']);
+
+        return $directions;
+    }
+
+    /**
+     * @return list<string|\Closure>
+     */
+    private function regleDirection(): array
+    {
+        return [
+            'required',
+            'integer',
+            function (string $attribute, mixed $value, \Closure $fail): void {
+                if ((int) $value === 0) {
+                    return;
+                }
+
+                if (! Direction::query()->whereKey($value)->where('actif', true)->exists()) {
+                    $fail('Choisissez la direction à laquelle ce département est rattaché.');
+                }
+            },
+        ];
+    }
+
+    /**
+     * @return array{direction_id: int|null, direction: string}
+     */
+    private function rattachementDirection(int $directionId): array
+    {
+        if ($directionId === 0) {
+            return [
+                'direction_id' => null,
+                'direction' => 'GENERALE',
+            ];
+        }
+
+        $direction = Direction::query()->findOrFail($directionId);
+
+        return [
+            'direction_id' => $direction->id,
+            'direction' => $direction->nom,
+        ];
     }
 
     public function destroy(Departement $departement)

@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Helpers\FilialeHelper;
 use App\Models\Habilitation;
 use App\Models\Profil;
+use App\Models\ProfilDocument;
 use App\Models\Application;
 use App\Models\User;
 use App\Support\StructureTableau;
@@ -26,14 +27,11 @@ class DashboardController extends Controller
             $tableauStructure = app(StructureTableau::class);
             $structures = $tableauStructure->structuresDuResponsable($user);
             if ($structures !== []) {
-                $choisie = collect($structures)->firstWhere('cle', $request->query('structure')) ?? $structures[0];
-                $tableau = $tableauStructure->pourStructure($choisie, $user, (int) $request->input('annee', now()->year));
+                $tableau = $tableauStructure->pourStructure($structures[0], $user, (int) $request->input('annee', now()->year));
 
                 if ($tableau !== null) {
                     return Inertia::render('DashboardStructure', [
                         'tableau' => $tableau,
-                        'structures' => $structures,
-                        'structureCourante' => $choisie['cle'],
                         'peutVoirTableauRh' => false,
                     ]);
                 }
@@ -471,6 +469,59 @@ class DashboardController extends Controller
             }
         }
 
+        $documents = [
+            'total' => 0,
+            'en_attente' => 0,
+            'valides' => 0,
+            'refuses' => 0,
+            'href' => $profil ? '/profils/'.$profil->id : null,
+        ];
+
+        if ($profil) {
+            $docs = $profil->documentsAnnexes();
+            $documents['total'] = (clone $docs)->count();
+            $documents['en_attente'] = (clone $docs)->where('statut', ProfilDocument::STATUT_EN_ATTENTE)->count();
+            $documents['valides'] = (clone $docs)->where('statut', ProfilDocument::STATUT_VALIDE)->count();
+            $documents['refuses'] = (clone $docs)->where('statut', ProfilDocument::STATUT_REFUSE)->count();
+        }
+
+        $raccourcis = array_values(array_filter([
+            $profil ? [
+                'cle' => 'fiche',
+                'titre' => 'Ma fiche',
+                'sous_titre' => 'Identité, parcours et dossier',
+                'href' => '/profils/'.$profil->id,
+            ] : null,
+            $profil ? [
+                'cle' => 'documents',
+                'titre' => 'Documents',
+                'sous_titre' => $documents['en_attente'] > 0
+                    ? $documents['en_attente'].' en attente RH'
+                    : 'Déclarer un document administratif',
+                'href' => '/profils/'.$profil->id,
+                'badge' => $documents['en_attente'] > 0 ? $documents['en_attente'] : null,
+            ] : null,
+            [
+                'cle' => 'habilitations',
+                'titre' => 'Habilitations',
+                'sous_titre' => $enCours > 0 ? $enCours.' en cours' : 'Créer ou suivre une demande',
+                'href' => '/habilitations',
+                'badge' => $enCours > 0 ? $enCours : null,
+            ],
+            [
+                'cle' => 'avances',
+                'titre' => 'Avances',
+                'sous_titre' => 'Mes demandes d’avance sur salaire',
+                'href' => '/avances-salaire',
+            ],
+            [
+                'cle' => 'missions',
+                'titre' => 'Missions',
+                'sous_titre' => 'Ordres de mission et déplacements',
+                'href' => '/missions',
+            ],
+        ]));
+
         return [
             'titre' => 'Tableau de bord',
             'fiche' => $profil ? $this->resumeFiche($profil) : null,
@@ -479,8 +530,10 @@ class DashboardController extends Controller
                 'en_cours' => $enCours,
                 'terminees' => (clone $query)->where('status', 'completed')->count(),
             ],
+            'documents' => $documents,
             'recentes' => $recentes,
             'actions' => $actions,
+            'raccourcis' => $raccourcis,
         ];
     }
 

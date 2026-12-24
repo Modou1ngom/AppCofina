@@ -38,7 +38,7 @@ interface Props {
 const props = withDefaults(defineProps<Props>(), {
     showSelect: true,
     selectable: true,
-    itemsPerPage: 5,
+    itemsPerPage: 15,
     currentPage: 1,
     totalItems: 0,
 });
@@ -127,9 +127,8 @@ const getAvatarColor = (name: string) => {
 
 const totalPages = computed(() => {
     const total = props.totalItems > 0 ? props.totalItems : tableData.value.length;
-    const perPage = props.itemsPerPage || 5;
+    const perPage = props.itemsPerPage || 15;
     const pages = Math.ceil(total / perPage);
-    console.log('totalPages computed:', { total, perPage, pages, totalItems: props.totalItems, tableDataLength: tableData.value.length });
     return pages > 0 ? pages : 1;
 });
 
@@ -184,16 +183,10 @@ const getPageNumbers = computed(() => {
 });
 
 const goToPage = (page: number) => {
-    console.log('goToPage called:', { page, totalPages: totalPages.value, currentPage: props.currentPage, onPageChange: !!props.onPageChange });
     if (page >= 1 && page <= totalPages.value) {
         if (props.onPageChange) {
-            console.log('Calling onPageChange with page:', page);
             props.onPageChange(page);
-        } else {
-            console.warn('onPageChange handler is not defined');
         }
-    } else {
-        console.warn('Page out of range:', { page, min: 1, max: totalPages.value });
     }
 };
 
@@ -206,7 +199,7 @@ const handleItemsPerPageChange = (value: string) => {
 
 <template>
     <div class="overflow-hidden rounded-[12px] border border-[#E2E8F0] bg-white shadow-[0_1px_2px_rgb(15_23_42/0.06)]">
-        <div class="overflow-x-auto -mx-4 sm:mx-0">
+        <div class="overflow-x-auto">
             <table class="min-w-full divide-y divide-[#E2E8F0]">
                 <thead class="border-b border-[#E2E8F0] bg-[#F8FAFC]">
                     <tr>
@@ -320,6 +313,7 @@ const handleItemsPerPageChange = (value: string) => {
                     <DropdownMenuContent>
                         <DropdownMenuItem @click="handleItemsPerPageChange('5')">5</DropdownMenuItem>
                         <DropdownMenuItem @click="handleItemsPerPageChange('10')">10</DropdownMenuItem>
+                        <DropdownMenuItem @click="handleItemsPerPageChange('15')">15</DropdownMenuItem>
                         <DropdownMenuItem @click="handleItemsPerPageChange('25')">25</DropdownMenuItem>
                         <DropdownMenuItem @click="handleItemsPerPageChange('50')">50</DropdownMenuItem>
                     </DropdownMenuContent>
@@ -328,8 +322,8 @@ const handleItemsPerPageChange = (value: string) => {
 
             <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 sm:gap-4">
                 <span class="whitespace-nowrap text-center text-[13px] leading-5 text-[#475569] sm:text-left">
-                    Entrée {{ startItem }} à {{ endItem }} sur {{ props.totalItems || tableData.length }} Entrées
-                    <span class="hidden sm:inline">(Page {{ props.currentPage }} / {{ totalPages }})</span>
+                    Affichage de {{ startItem }} à {{ endItem }} sur {{ props.totalItems || tableData.length }}
+                    <span class="hidden sm:inline">(page {{ props.currentPage }} / {{ totalPages }})</span>
                 </span>
                 <div class="flex items-center justify-center gap-1">
                     <Button
@@ -337,9 +331,9 @@ const handleItemsPerPageChange = (value: string) => {
                         size="sm"
                         class="h-8 text-xs sm:text-sm"
                         :disabled="props.currentPage === 1 || totalPages <= 1"
-                        @click="() => { console.log('Previous clicked'); goToPage(props.currentPage - 1); }"
+                        @click="() => { goToPage(props.currentPage - 1); }"
                     >
-                        <span class="hidden sm:inline">← Précedent</span>
+                        <span class="hidden sm:inline">← Précédent</span>
                         <ChevronLeft class="h-4 w-4 sm:hidden" />
                     </Button>
                     <template v-if="totalPages > 1">
@@ -349,8 +343,8 @@ const handleItemsPerPageChange = (value: string) => {
                                 variant="ghost"
                                 size="sm"
                                 class="h-8 w-8 text-xs sm:text-sm"
-                                :class="{ 'bg-[#2563EB] text-white hover:bg-[#1D4ED8]': page === props.currentPage }"
-                                @click="() => { console.log('Page number clicked:', page); goToPage(page); }"
+                                :class="{ 'bg-[#9F1239] text-white hover:bg-[#881337]': page === props.currentPage }"
+                                @click="() => { goToPage(page); }"
                             >
                                 {{ page }}
                             </Button>
@@ -362,7 +356,7 @@ const handleItemsPerPageChange = (value: string) => {
                         size="sm"
                         class="h-8 text-xs sm:text-sm"
                         :disabled="props.currentPage === totalPages || totalPages <= 1"
-                        @click="() => { console.log('Next clicked'); goToPage(props.currentPage + 1); }"
+                        @click="() => { goToPage(props.currentPage + 1); }"
                     >
                         <span class="hidden sm:inline">Suivant →</span>
                         <ChevronRight class="h-4 w-4 sm:hidden" />

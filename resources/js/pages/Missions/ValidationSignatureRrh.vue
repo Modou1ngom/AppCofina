@@ -66,7 +66,7 @@ const breadcrumbs: BreadcrumbItem[] = [
                         {{ flash.error }}
                     </div>
 
-                    <div :class="[missionTableWrap, '!mt-5 overflow-hidden']">
+                    <div :class="[missionTableWrap, '!mt-5']">
                         <MissionNumeroSearch :filtre-numero="filtreNumero" />
                         <table class="w-full min-w-[640px] text-sm">
                             <thead :class="missionTableHead">

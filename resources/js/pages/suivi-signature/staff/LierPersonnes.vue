@@ -12,6 +12,11 @@ import { Code, Link2, Plus, Search, Sparkles, Trash2 } from 'lucide-vue-next';
 import { computed, ref, withDefaults } from 'vue';
 import { SIG_TYPES_RELATION, sigTypeRelationSelectClass } from '@/lib/sigTypeRelation';
 
+import { useAppDialog } from '@/composables/useAppDialog';
+
+
+const { confirmer: confirmerDialogue } = useAppDialog();
+
 interface PersonnePivot {
     id: number;
     prenom: string | null;
@@ -150,8 +155,8 @@ const attach = () => {
     });
 };
 
-const detach = (personneLieeId: number) => {
-    if (!confirm('Retirer ce lien pour ce signataire uniquement ?')) return;
+const detach = async (personneLieeId: number) => {
+    if (!await confirmerDialogue('Retirer ce lien pour ce signataire uniquement ?')) return;
     router.delete(`/suivi-signature/staff/${props.staff.id}/personnes-liees/${personneLieeId}`, {
         preserveScroll: true,
     });

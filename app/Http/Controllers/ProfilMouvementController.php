@@ -23,7 +23,17 @@ class ProfilMouvementController extends Controller
 {
     public function __construct(
         private ProfilMouvementService $mouvements,
-    ) {}
+    ) {
+        $this->middleware(function ($request, $next) {
+            abort_unless(
+                $request->user()?->peutGererMouvements(),
+                403,
+                'Les mouvements sont réservés au responsable RH, au gestionnaire RH ou à l’IT.',
+            );
+
+            return $next($request);
+        });
+    }
 
     public function index(Request $request): Response
     {

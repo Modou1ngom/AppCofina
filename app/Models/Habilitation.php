@@ -56,6 +56,16 @@ class Habilitation extends Model
         'notify_n1',
     ];
 
+    /**
+     * @var list<string>
+     */
+    protected $hidden = [
+        'signature_n1',
+        'signature_n2',
+        'signature_control',
+        'signature_it',
+    ];
+
     protected $casts = [
         'applications' => 'array',
         'desired_implementation_date' => 'date',

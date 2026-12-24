@@ -11,6 +11,11 @@ import { getInitials } from '@/composables/useInitials';
 import { UserCheck, Play, CheckCircle, Search, Filter, Eye } from 'lucide-vue-next';
 import { Input } from '@/components/ui/input';
 
+import { useAppDialog } from '@/composables/useAppDialog';
+
+
+const { confirmer: confirmerDialogue } = useAppDialog();
+
 interface Habilitation {
     id: number;
     status: string;
@@ -65,8 +70,8 @@ const applySearch = () => {
 };
 
 // Fonction pour prendre en charge une habilitation
-const prendreEnCharge = (habilitationId: number) => {
-    if (confirm('Voulez-vous prendre en charge cette habilitation ?')) {
+const prendreEnCharge = async (habilitationId: number) => {
+    if (await confirmerDialogue('Voulez-vous prendre en charge cette habilitation ?')) {
         router.post(`/habilitations/${habilitationId}/prendre-en-charge`, {}, {
             preserveScroll: true,
             onSuccess: () => {

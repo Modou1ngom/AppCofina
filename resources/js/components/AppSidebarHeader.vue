@@ -40,7 +40,7 @@ const lancerRecherche = () => {
         class="relative flex h-16 shrink-0 items-center gap-4 border-b border-[var(--fiche-border)] bg-[var(--fiche-bg)] px-6 text-[var(--fiche-ink)] transition-[width,height] ease-linear group-has-data-[collapsible=icon]/sidebar-wrapper:h-12"
     >
         <div class="flex min-w-0 flex-1 items-center gap-2">
-            <SidebarTrigger class="md:hidden" />
+            <SidebarTrigger class="size-11 md:hidden" />
             <form v-if="peutRechercher" class="relative w-full max-w-xl" role="search" @submit.prevent="lancerRecherche">
                 <Search class="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-[#6B7280]" />
                 <input

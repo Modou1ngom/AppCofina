@@ -329,7 +329,7 @@ const imprimer = () => window.print();
                         </div>
 
                         <h3 class="mt-10 text-xs font-semibold uppercase tracking-[0.18em] text-slate-400">1.2 Tableau de synthèse par critère</h3>
-                        <div class="mt-4 overflow-hidden rounded-2xl border border-slate-200">
+                        <div class="mt-4 overflow-x-auto rounded-2xl border border-slate-200">
                             <table class="w-full text-sm">
                                 <thead>
                                     <tr class="border-b border-slate-200 bg-slate-950 text-left text-[11px] font-semibold uppercase tracking-[0.14em] text-white">

@@ -8,6 +8,11 @@ import ListeConsultation, { type CarteConsultation } from '@/components/ListeCon
 import { Code, Eye, Pencil, Trash2 } from 'lucide-vue-next';
 import { computed } from 'vue';
 
+import { useAppDialog } from '@/composables/useAppDialog';
+
+
+const { confirmer: confirmerDialogue } = useAppDialog();
+
 interface Departement {
     id: number;
     nom: string;
@@ -35,7 +40,7 @@ const props = withDefaults(defineProps<Props>(), { peutGerer: false });
 
 const currentPage = computed(() => props.departements.current_page || props.departements.meta?.current_page || 1);
 const totalItems = computed(() => props.departements.total || props.departements.meta?.total || 0);
-const perPage = computed(() => props.departements.per_page || props.departements.meta?.per_page || 5);
+const perPage = computed(() => props.departements.per_page || props.departements.meta?.per_page || 15);
 
 const handlePageChange = (page: number) => {
     const urlParams = new URLSearchParams(window.location.search);
@@ -125,8 +130,8 @@ const breadcrumbs: BreadcrumbItem[] = [
     },
 ];
 
-const deleteDepartement = (id: number) => {
-    if (confirm('Êtes-vous sûr de vouloir supprimer ce département ?')) {
+const deleteDepartement = async (id: number) => {
+    if (await confirmerDialogue('Êtes-vous sûr de vouloir supprimer ce département ?')) {
         router.delete(`/departements/${id}`);
     }
 };

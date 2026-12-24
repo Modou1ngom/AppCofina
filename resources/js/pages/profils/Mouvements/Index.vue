@@ -4,9 +4,10 @@ import AppLayout from '@/layouts/AppLayout.vue';
 import { type BreadcrumbItem } from '@/types';
 import { Input } from '@/components/ui/input';
 import DataTable, { type Column } from '@/components/DataTable.vue';
+import ListeFiltres from '@/components/ListeFiltres.vue';
 import { getInitials } from '@/composables/useInitials';
 import { computed, ref } from 'vue';
-import { ArrowLeftRight, Download, Filter, Upload, UserMinus, UserPlus } from 'lucide-vue-next';
+import { ArrowLeftRight, Download, Upload, UserMinus, UserPlus } from 'lucide-vue-next';
 
 interface MouvementRow {
     id: number;
@@ -50,6 +51,7 @@ const breadcrumbs: BreadcrumbItem[] = [
     { title: 'Mouvements RH', href: '/profils/mouvements' },
 ];
 
+const filtresOuverts = ref(typeof window !== 'undefined' && window.location.search.length > 1);
 const filters = ref({
     type: props.filters.type || '',
     search: props.filters.search || '',
@@ -216,11 +218,7 @@ const tableData = computed(() =>
                 </Link>
             </div>
 
-            <section class="rounded-2xl border border-[#E6EAF2] bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
-                <div class="mb-3 flex items-center gap-2">
-                    <Filter class="h-4 w-4 text-[#94A3B8]" />
-                    <h2 class="text-sm font-semibold text-[#0F172A]">Filtres</h2>
-                </div>
+            <ListeFiltres v-model="filtresOuverts">
                 <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
                     <div>
                         <label class="mb-1.5 block text-[13px] font-medium text-[#475569]">Type</label>
@@ -250,7 +248,7 @@ const tableData = computed(() =>
                 </div>
                 <p v-if="exportMessage" class="mt-3 text-sm text-[#B91C1C]">{{ exportMessage }}</p>
                 <div class="mt-4 flex flex-wrap items-center gap-2">
-                    <button type="button" class="inline-flex h-10 items-center rounded-lg bg-[#2563EB] px-4 text-sm font-semibold text-white hover:bg-[#1D4ED8]" @click="applyFilters">
+                    <button type="button" class="inline-flex h-10 items-center rounded-lg bg-[#9F1239] px-4 text-sm font-semibold text-white hover:bg-[#881337]" @click="applyFilters">
                         Appliquer
                     </button>
                     <button type="button" class="inline-flex h-10 items-center rounded-lg px-3 text-sm font-medium text-[#475569] hover:bg-[#F8FAFC]" @click="() => { filters.type = ''; filters.search = ''; filters.date_debut = ''; filters.date_fin = ''; exportMessage = ''; applyFilters(); }">
@@ -261,7 +259,7 @@ const tableData = computed(() =>
                         Exporter
                     </button>
                 </div>
-            </section>
+            </ListeFiltres>
 
             <DataTable
                 :headers="columns"

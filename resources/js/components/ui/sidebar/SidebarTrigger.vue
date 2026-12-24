@@ -25,7 +25,7 @@ const libelle = computed(() => (state.value === 'expanded' ? 'Réduire le menu' 
     )"
     @click="toggleSidebar"
   >
-    <ChevronLeft v-if="state === 'expanded'" class="size-3.5" />
-    <ChevronRight v-else class="size-3.5" />
+    <ChevronLeft v-if="state === 'expanded'" class="size-4" />
+    <ChevronRight v-else class="size-4" />
   </button>
 </template>

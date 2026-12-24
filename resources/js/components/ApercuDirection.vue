@@ -136,7 +136,7 @@ const colonneEnfants = computed(() => {
         return types[0];
     }
 
-    return props.tableau.structure.type === 'departement' ? 'Service' : 'Département';
+    return types.includes('Agence') ? 'Structure' : (props.tableau.structure.type === 'departement' ? 'Service' : 'Département');
 });
 const titreEnfants = computed(() => `Liste des ${props.tableau.structure.libelle_enfants.toLowerCase()}`);
 

@@ -2,6 +2,7 @@
 import AppContent from '@/components/AppContent.vue';
 import AppShell from '@/components/AppShell.vue';
 import AppSidebar from '@/components/AppSidebar.vue';
+import AppDialogHost from '@/components/AppDialogHost.vue';
 import AppSidebarHeader from '@/components/AppSidebarHeader.vue';
 import BeneficiaryDialog from '@/components/BeneficiaryDialog.vue';
 import { useBeneficiaryDialog } from '@/composables/useBeneficiaryDialog';
@@ -26,7 +27,7 @@ const flash = computed(() => page.props.flash as { success?: string; error?: str
 <template>
     <AppShell variant="sidebar">
         <AppSidebar />
-        <AppContent v-if="!isDialogOpen" variant="sidebar" class="app-canvas overflow-x-hidden">
+        <AppContent v-if="!isDialogOpen" variant="sidebar" class="app-canvas overflow-x-auto">
             <AppSidebarHeader :breadcrumbs="breadcrumbs" />
             <div v-if="flash?.success" class="mx-4 mb-4 rounded-lg border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-900 sm:mx-6">
                 {{ flash.success }}
@@ -37,5 +38,6 @@ const flash = computed(() => page.props.flash as { success?: string; error?: str
             <slot />
         </AppContent>
         <BeneficiaryDialog />
+        <AppDialogHost />
     </AppShell>
 </template>

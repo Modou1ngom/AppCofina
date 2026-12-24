@@ -7,6 +7,11 @@ import { etape2, etape3, etape4, etape5, etape6, show, prendreEnCharge } from '@
 import { computed } from 'vue';
 import { Printer } from 'lucide-vue-next';
 
+import { useAppDialog } from '@/composables/useAppDialog';
+
+
+const { confirmer: confirmerDialogue, alerter } = useAppDialog();
+
 interface Profil {
     id: number;
     nom: string;
@@ -204,36 +209,36 @@ const downloadPdf = () => {
 };
 
 // Fonction pour confirmer et supprimer la demande
-const confirmDelete = () => {
+const confirmDelete = async () => {
     const message = `Êtes-vous sûr de vouloir supprimer la demande d'habilitation #${props.habilitation.id} ?\n\n` +
                    `Demandeur: ${props.habilitation.requester.prenom} ${props.habilitation.requester.nom}\n` +
                    `Bénéficiaire: ${props.habilitation.beneficiary.prenom} ${props.habilitation.beneficiary.nom}\n\n` +
                    `Cette action est irréversible et supprimera définitivement la demande.`;
     
-    if (confirm(message)) {
+    if (await confirmerDialogue(message)) {
         router.delete(`/habilitations/${props.habilitation.id}`, {
             preserveScroll: false,
             onSuccess: () => {
                 // La redirection est gérée par le contrôleur
             },
-            onError: (errors) => {
+            onError: async (errors) => {
                 console.error('Erreur lors de la suppression:', errors);
-                alert('Une erreur est survenue lors de la suppression de la demande.');
+                await alerter('Une erreur est survenue lors de la suppression de la demande.');
             }
         });
     }
 };
 
 // Fonction pour prendre en charge une habilitation
-const handlePrendreEnCharge = () => {
+const handlePrendreEnCharge = async () => {
     router.post(prendreEnCharge.url({ habilitation: props.habilitation.id }), {}, {
         preserveScroll: false,
         onSuccess: () => {
             // La redirection est gérée par le contrôleur
         },
-        onError: (errors) => {
+        onError: async (errors) => {
             console.error('Erreur lors de la prise en charge:', errors);
-            alert('Une erreur est survenue lors de la prise en charge de la demande.');
+            await alerter('Une erreur est survenue lors de la prise en charge de la demande.');
         }
     });
 };

@@ -13,6 +13,11 @@ import { missionPageBgCompact, missionFormCard, missionSectionSky, missionSectio
 import { computed } from 'vue';
 import { Briefcase, CalendarDays, Save, Send, UserRound } from 'lucide-vue-next';
 
+import { useAppDialog } from '@/composables/useAppDialog';
+
+
+const { confirmer: confirmerDialogue } = useAppDialog();
+
 interface Demandeur {
     id: number;
     name: string;
@@ -50,12 +55,12 @@ const form = useForm({
 
 const today = computed(() => new Date().toLocaleDateString('fr-FR'));
 
-const enregistrer = (action: 'brouillon' | 'soumettre') => {
+const enregistrer = async (action: 'brouillon' | 'soumettre') => {
     form.action = action;
     const msg = action === 'brouillon'
         ? 'Enregistrer cette mission en brouillon ?'
         : 'Soumettre cette mission pour validation N+1 ?';
-    if (!confirm(msg)) return;
+    if (!await confirmerDialogue(msg)) return;
     form.post('/missions', { preserveScroll: true });
 };
 </script>

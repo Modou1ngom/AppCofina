@@ -24,7 +24,8 @@ class RemunerationDelegationController extends Controller
             ? $rolePerformance->users()->pluck('users.id')->map(fn ($id) => (int) $id)->all()
             : [];
 
-        $candidats = User::query()
+        $acteur = Auth::user();
+        $candidatsQuery = User::query()
             ->with(['roles:id,slug,nom', 'profil:id,prenom,nom'])
             ->where('is_active', true)
             ->whereHas('roles', function ($query) {
@@ -35,7 +36,10 @@ class RemunerationDelegationController extends Controller
                     'rh_remuneration',
                     'rh_performance',
                 ]);
-            })
+            });
+        $acteur?->applyUserVisibilityScope($candidatsQuery);
+
+        $candidats = $candidatsQuery
             ->orderBy('name')
             ->get(['id', 'name', 'email'])
             ->map(function (User $user) use ($idsRemuneration, $idsPerformance) {
@@ -62,6 +66,11 @@ class RemunerationDelegationController extends Controller
     public function update(Request $request, User $user)
     {
         $this->autoriserDelegation();
+
+        $acteur = Auth::user();
+        if ($acteur === null || ! $acteur->canAccessUser($user)) {
+            abort(403, 'Vous n\'avez pas accès à ce compte.');
+        }
 
         if ($user->isResponsableRh()) {
             return back()->withErrors([

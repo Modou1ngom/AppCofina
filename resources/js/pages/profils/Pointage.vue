@@ -4,6 +4,11 @@ import AppLayout from '@/layouts/AppLayout.vue';
 import { type BreadcrumbItem } from '@/types';
 import { Button } from '@/components/ui/button';
 
+import { useAppDialog } from '@/composables/useAppDialog';
+
+
+const { confirmer: confirmerDialogue } = useAppDialog();
+
 interface ProfilPointage {
     id: number;
     matricule: string;
@@ -26,8 +31,8 @@ const breadcrumbs: BreadcrumbItem[] = [
     { title: 'Pointage staff', href: '/profils/pointage' },
 ];
 
-const confirmer = (profil: ProfilPointage) => {
-    if (!confirm(`Confirmer que ${profil.prenom} ${profil.nom} est enregistré sur la plateforme de pointage ?`)) {
+const confirmer = async (profil: ProfilPointage) => {
+    if (!await confirmerDialogue(`Confirmer que ${profil.prenom} ${profil.nom} est enregistré sur la plateforme de pointage ?`)) {
         return;
     }
 
@@ -52,7 +57,7 @@ const confirmer = (profil: ProfilPointage) => {
                 Aucun collaborateur en attente de pointage.
             </div>
 
-            <div v-else class="overflow-hidden rounded-lg border border-gray-200 bg-white">
+            <div v-else class="overflow-x-auto rounded-lg border border-gray-200 bg-white">
                 <table class="w-full min-w-[760px] text-sm">
                     <thead class="bg-gray-50 text-left text-xs font-semibold uppercase tracking-wide text-gray-500">
                         <tr>

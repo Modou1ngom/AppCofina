@@ -41,7 +41,7 @@ const breadcrumbs: BreadcrumbItem[] = [
 
 const form = useForm({
     nom: props.departement.nom,
-    direction_id: props.departement.direction_id || null,
+    direction_id: props.departement.direction_id ?? 0,
     description: props.departement.description || '',
     actif: (props.departement.actif ? 'actif' : 'inactif') as 'actif' | 'inactif',
     responsable_departement_id: props.departement.responsable_departement_id ?? null,

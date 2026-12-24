@@ -33,6 +33,7 @@ class User extends Authenticatable
      */
     protected $hidden = [
         'password',
+        'pin_hash',
         'two_factor_secret',
         'two_factor_recovery_codes',
         'remember_token',
@@ -48,10 +49,38 @@ class User extends Authenticatable
         return [
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
+            'pin_updated_at' => 'datetime',
             'two_factor_confirmed_at' => 'datetime',
             'is_active' => 'boolean',
             'must_change_password' => 'boolean',
         ];
+    }
+
+    public function hasPin(): bool
+    {
+        return filled($this->pin_hash);
+    }
+
+    public function setPin(string $pin): void
+    {
+        $this->forceFill([
+            'pin_hash' => \Illuminate\Support\Facades\Hash::make($pin),
+            'pin_updated_at' => now(),
+        ])->save();
+    }
+
+    public function clearPin(): void
+    {
+        $this->forceFill([
+            'pin_hash' => null,
+            'pin_updated_at' => null,
+        ])->save();
+    }
+
+    public function verifyPin(string $pin): bool
+    {
+        return $this->hasPin()
+            && \Illuminate\Support\Facades\Hash::check($pin, $this->pin_hash);
     }
 
     /**
@@ -60,6 +89,11 @@ class User extends Authenticatable
     public function profil()
     {
         return $this->hasOne(Profil::class, 'email', 'email');
+    }
+
+    public function manager()
+    {
+        return $this->belongsTo(self::class, 'manager_id');
     }
 
     public function pointages()
@@ -154,15 +188,15 @@ class User extends Authenticatable
      */
     public function hasRole(string $roleSlug): bool
     {
-        // Vérifier les rôles de l'utilisateur
-        if ($this->roles()->where('slug', $roleSlug)->exists()) {
+        // Vérifier les rôles actifs de l'utilisateur
+        if ($this->roles()->where('slug', $roleSlug)->where('actif', true)->exists()) {
             return true;
         }
 
         $this->profilCollaborateurAssocie();
 
         if ($this->profil) {
-            return $this->profil->roles()->where('slug', $roleSlug)->exists();
+            return $this->profil->roles()->where('slug', $roleSlug)->where('actif', true)->exists();
         }
 
         return false;
@@ -174,15 +208,15 @@ class User extends Authenticatable
      */
     public function hasAnyRole(array $roleSlugs): bool
     {
-        // Vérifier les rôles de l'utilisateur
-        if ($this->roles()->whereIn('slug', $roleSlugs)->exists()) {
+        // Vérifier les rôles actifs de l'utilisateur
+        if ($this->roles()->whereIn('slug', $roleSlugs)->where('actif', true)->exists()) {
             return true;
         }
 
         $this->profilCollaborateurAssocie();
 
         if ($this->profil) {
-            return $this->profil->roles()->whereIn('slug', $roleSlugs)->exists();
+            return $this->profil->roles()->whereIn('slug', $roleSlugs)->where('actif', true)->exists();
         }
 
         return false;
@@ -216,8 +250,8 @@ class User extends Authenticatable
             return null;
         }
 
-        // Le responsable RH non rattaché à une filiale voit l'ensemble des staff.
-        if ($this->isResponsableRh() && $this->primaryFilialeId() === null) {
+        // Le responsable RH ou l'IT non rattaché à une filiale voit l'ensemble des staff.
+        if (($this->isResponsableRh() || $this->isExecuteurIt()) && $this->primaryFilialeId() === null) {
             return null;
         }
 
@@ -276,7 +310,7 @@ class User extends Authenticatable
 
         $allowed = $this->allowedFilialeIds();
 
-        if ($this->isAdmin() || $this->isRh() || $this->isResponsableRh()) {
+        if ($this->peutGererProfils()) {
             $this->applyFilialeScopeToQuery($query);
 
             return;
@@ -311,6 +345,10 @@ class User extends Authenticatable
         }
 
         $allowed = $this->allowedFilialeIds();
+
+        if ($allowed === null) {
+            return;
+        }
 
         if ($allowed === []) {
             $query->where('users.id', $this->id);
@@ -358,6 +396,10 @@ class User extends Authenticatable
             return true;
         }
 
+        if ($this->allowedFilialeIds() === null) {
+            return true;
+        }
+
         $target->loadMissing('profil');
 
         if ($target->profil?->filiale_id && $this->canAccessFiliale((int) $target->profil->filiale_id)) {
@@ -380,7 +422,7 @@ class User extends Authenticatable
             return true;
         }
 
-        if ($this->isAdmin() || $this->isRh() || $this->isResponsableRh()) {
+        if ($this->peutGererProfils()) {
             return $this->canAccessFiliale($profil->filiale_id ? (int) $profil->filiale_id : null);
         }
 
@@ -470,19 +512,46 @@ class User extends Authenticatable
     }
 
     /**
-     * Accès à la rémunération : admin, responsable RH, ou délégataire rh_remuneration.
+     * Gestion des fiches collaborateurs : admin, RH, responsable RH, ou IT.
      */
-    public function peutGererRemuneration(): bool
+    public function peutGererProfils(): bool
     {
-        return $this->isAdmin() || $this->isResponsableRh() || $this->isRhRemuneration();
+        return $this->isAdmin() || $this->isRh() || $this->isResponsableRh() || $this->isExecuteurIt();
     }
 
     /**
-     * Accès à la performance / évaluations : admin, responsable RH, ou délégataire rh_performance.
+     * Accès à la rémunération : super admin, responsable RH, ou délégataire rh_remuneration.
+     * Le rôle administrateur n'ouvre pas les salaires.
+     */
+    public function peutGererRemuneration(): bool
+    {
+        return $this->isSuperAdmin() || $this->isResponsableRh() || $this->isRhRemuneration();
+    }
+
+    /**
+     * Accès à la performance / évaluations : super admin, responsable RH, ou délégataire rh_performance.
+     * Le rôle administrateur n'ouvre pas les évaluations.
      */
     public function peutGererPerformance(): bool
     {
-        return $this->isAdmin() || $this->isResponsableRh() || $this->isRhPerformance();
+        return $this->isSuperAdmin() || $this->isResponsableRh() || $this->isRhPerformance();
+    }
+
+    /**
+     * Mouvements RH : super admin, RH, responsable RH, ou IT.
+     * Le rôle administrateur n'ouvre pas les mouvements.
+     */
+    public function peutGererMouvements(): bool
+    {
+        if ($this->isSuperAdmin() || $this->isRh() || $this->isResponsableRh()) {
+            return true;
+        }
+
+        if ($this->hasRole('admin')) {
+            return false;
+        }
+
+        return $this->isExecuteurIt();
     }
 
     public function isFinance(): bool

@@ -2,10 +2,13 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Agence;
 use App\Models\Departement;
 use App\Models\Direction;
 use App\Models\Profil;
+use App\Models\Service;
 use App\Models\User;
+use App\Support\DirecteurGeneral;
 use App\Support\StructureTableau;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -16,7 +19,7 @@ class DirectionController extends Controller
     public function index(Request $request)
     {
         $peutGerer = ($request->user()?->isExecuteurIt() ?? false) && $request->query('vue') === 'administration';
-        $perPage = (int) $request->get('per_page', 5);
+        $perPage = (int) $request->get('per_page', 15);
         $directions = Direction::query()
             ->with('responsable:id,prenom,nom,matricule')
             ->withCount('departements')
@@ -37,32 +40,58 @@ class DirectionController extends Controller
      *     responsable_id: int|null,
      *     directions_count: int,
      *     departements_count: int,
-     *     rattaches_count: int,
-     *     rattaches: list<array{id: int, nom: string, fonction: string|null, href: string}>,
-     *     directions: list<array{id: int, nom: string, href: string, responsable: string, departements: int}>,
-     *     departements: list<array{id: int, nom: string, href: string, responsable: string}>
+     *     assistants: list<array{id: int, nom: string, fonction: string|null, href: string}>,
+     *     directions: list<array{id: int, nom: string, href: string, responsable: string, departements: int, enfants: list<array{id: int, nom: string, href: string, responsable: string, services: list<array{id: int, nom: string, href: string, responsable: string}>}>, agences: list<array{id: int, nom: string, href: string, responsable: string}>}>,
+     *     departements: list<array{id: int, nom: string, href: string, responsable: string, services: list<array{id: int, nom: string, href: string, responsable: string}>}>
      * }
      */
     private function directionGenerale(): array
     {
-        $dg = $this->profilDirecteurGeneral();
+        $dg = DirecteurGeneral::profil();
         $directions = Direction::query()
-            ->with('responsable:id,prenom,nom,matricule')
+            ->with([
+                'responsable:id,prenom,nom,matricule',
+                'departements' => fn ($query) => $query->orderBy('nom')->with([
+                    'responsable:id,prenom,nom',
+                    'services' => fn ($services) => $services->where('actif', true)->orderBy('nom')->with('responsable:id,prenom,nom'),
+                ]),
+            ])
             ->withCount('departements')
             ->orderBy('nom')
             ->get();
 
         $departementsDirects = Departement::query()
-            ->with('responsable:id,prenom,nom')
+            ->with([
+                'responsable:id,prenom,nom',
+                'services' => fn ($services) => $services->where('actif', true)->orderBy('nom')->with('responsable:id,prenom,nom'),
+            ])
             ->whereNull('direction_id')
             ->orderBy('nom')
             ->get(['id', 'nom', 'responsable_departement_id']);
 
+        $agences = Agence::query()
+            ->with('chefAgence:id,prenom,nom')
+            ->where('actif', true)
+            ->orderBy('nom')
+            ->get(['id', 'nom', 'chef_agence_id', 'code_agent', 'departement_id'])
+            ->groupBy(fn (Agence $agence) => StructureTableau::cleLieu($agence->nom))
+            ->map(fn ($groupe) => $groupe->sortBy(fn (Agence $agence) => sprintf(
+                '%d%d%d%05d',
+                $agence->chef_agence_id ? 0 : 1,
+                filled($agence->code_agent) ? 0 : 1,
+                $agence->departement_id ? 0 : 1,
+                $agence->id,
+            ))->first())
+            ->sortBy(fn (Agence $agence) => mb_strtolower($agence->nom))
+            ->values();
+
+        $responsablesDirection = $directions->pluck('responsable_id')->filter()->all();
         $rattaches = collect();
         if ($dg !== null) {
             $rattaches = Profil::query()
                 ->where('statut', 'actif')
                 ->where('n_plus_1_id', $dg->id)
+                ->when($responsablesDirection !== [], fn ($query) => $query->whereNotIn('id', $responsablesDirection))
                 ->where(function ($q) {
                     $q->whereNull('date_sortie')->orWhereDate('date_sortie', '>', now()->toDateString());
                 })
@@ -75,19 +104,31 @@ class DirectionController extends Controller
             ? trim($dg->prenom.' '.$dg->nom)
             : 'Non renseigné';
 
+        $lignePersonne = fn (Profil $profil) => [
+            'id' => $profil->id,
+            'nom' => trim($profil->prenom.' '.$profil->nom),
+            'fonction' => $profil->fonction,
+            'href' => '/profils/'.$profil->id,
+        ];
+        $ligneService = fn (Service $service) => [
+            'id' => $service->id,
+            'nom' => $service->nom,
+            'href' => '/services/'.$service->id,
+            'responsable' => $service->responsable
+                ? trim($service->responsable->prenom.' '.$service->responsable->nom)
+                : 'Non renseigné',
+        ];
+        $assistants = $rattaches
+            ->filter(fn (Profil $profil) => str_contains(mb_strtolower((string) $profil->fonction), 'office manager'))
+            ->values();
+
         return [
             'nom' => 'Direction Générale',
             'responsable' => $nomResponsable,
             'responsable_id' => $dg?->id,
             'directions_count' => $directions->count(),
             'departements_count' => $departementsDirects->count(),
-            'rattaches_count' => $rattaches->count(),
-            'rattaches' => $rattaches->map(fn (Profil $profil) => [
-                'id' => $profil->id,
-                'nom' => trim($profil->prenom.' '.$profil->nom),
-                'fonction' => $profil->fonction,
-                'href' => '/profils/'.$profil->id,
-            ])->values()->all(),
+            'assistants' => $assistants->map($lignePersonne)->all(),
             'directions' => $directions->map(fn (Direction $direction) => [
                 'id' => $direction->id,
                 'nom' => $direction->nom,
@@ -96,6 +137,25 @@ class DirectionController extends Controller
                     ? trim($direction->responsable->prenom.' '.$direction->responsable->nom)
                     : 'Non renseigné',
                 'departements' => (int) $direction->departements_count,
+                'enfants' => $direction->departements->map(fn (Departement $departement) => [
+                    'id' => $departement->id,
+                    'nom' => $departement->nom,
+                    'href' => '/departements/'.$departement->id,
+                    'responsable' => $departement->responsable
+                        ? trim($departement->responsable->prenom.' '.$departement->responsable->nom)
+                        : 'Non renseigné',
+                    'services' => $departement->services->map($ligneService)->values()->all(),
+                ])->values()->all(),
+                'agences' => mb_strtoupper($direction->nom) === 'EXPLOITATION'
+                    ? $agences->map(fn (Agence $agence) => [
+                        'id' => $agence->id,
+                        'nom' => $agence->nom,
+                        'href' => '/agences/'.$agence->id,
+                        'responsable' => $agence->chefAgence
+                            ? trim($agence->chefAgence->prenom.' '.$agence->chefAgence->nom)
+                            : 'Non renseigné',
+                    ])->values()->all()
+                    : [],
             ])->values()->all(),
             'departements' => $departementsDirects->map(fn (Departement $departement) => [
                 'id' => $departement->id,
@@ -104,20 +164,9 @@ class DirectionController extends Controller
                 'responsable' => $departement->responsable
                     ? trim($departement->responsable->prenom.' '.$departement->responsable->nom)
                     : 'Non renseigné',
+                'services' => $departement->services->map($ligneService)->values()->all(),
             ])->values()->all(),
         ];
-    }
-
-    private function profilDirecteurGeneral(): ?Profil
-    {
-        return Profil::query()
-            ->where('statut', 'actif')
-            ->where(function ($q) {
-                $q->whereNull('date_sortie')->orWhereDate('date_sortie', '>', now()->toDateString());
-            })
-            ->whereRaw("lower(trim(coalesce(fonction, ''))) = ?", ['directeur général'])
-            ->orderBy('id')
-            ->first(['id', 'prenom', 'nom', 'fonction']);
     }
 
     public function create()

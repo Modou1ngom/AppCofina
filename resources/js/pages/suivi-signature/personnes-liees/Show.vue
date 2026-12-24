@@ -129,7 +129,7 @@ const breadcrumbs = computed<BreadcrumbItem[]>(() => [
                 <div v-if="!personneLiee.staffs || personneLiee.staffs.length === 0" class="text-muted-foreground text-sm">
                     Aucun staff associé pour l’instant.
                 </div>
-                <table v-else class="w-full text-left text-sm">
+                <div v-else class="overflow-x-auto"><table class="w-full min-w-[640px] text-left text-sm">
                     <thead>
                         <tr class="border-b">
                             <th class="py-2 pr-4">Staff</th>
@@ -150,7 +150,7 @@ const breadcrumbs = computed<BreadcrumbItem[]>(() => [
                             <td class="py-2">Classe {{ s.pivot.classe }}</td>
                         </tr>
                     </tbody>
-                </table>
+                </table></div>
             </div>
         </div>
     </AppLayout>

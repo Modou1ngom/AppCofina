@@ -15,7 +15,7 @@ class ApplicationController extends Controller
     {
         $applications = Application::orderBy('ordre')
             ->orderBy('nom')
-            ->paginate($request->get('per_page', 5));
+            ->paginate($request->get('per_page', 15));
 
         return Inertia::render('applications/Index', [
             'applications' => $applications,

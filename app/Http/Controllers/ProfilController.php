@@ -16,6 +16,9 @@ use App\Models\ProfilEvaluation;
 use App\Models\ProfilFormation;
 use App\Models\ProfilRemuneration;
 use App\Models\User;
+use App\Support\FormRequestResolver;
+use App\Support\ProfilPagePayload;
+use App\Support\ProfilValidation;
 use App\Support\StaffDossierEtapes;
 use App\Support\TableauBordRh;
 use App\Services\ProfilBulkImportService;
@@ -29,7 +32,6 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
-use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Maatwebsite\Excel\Facades\Excel;
 
@@ -120,9 +122,11 @@ class ProfilController extends Controller
     public function index(Request $request)
     {
         $user = Auth::user();
-        $perPage = (int) $request->get('per_page', 5);
+        $perPage = (int) $request->get('per_page', 15);
 
-        $profils = $this->filteredProfilsQuery($request)->paginate($perPage);
+        $profils = $this->filteredProfilsQuery($request)
+            ->paginate($perPage)
+            ->through(fn (Profil $profil) => ProfilPagePayload::liste($profil));
 
         // Récupérer les données pour les filtres
         $departements = Departement::where('actif', true)->orderBy('nom')->get(['id', 'nom']);
@@ -212,33 +216,6 @@ class ProfilController extends Controller
             'nombre_enfants',
         ]);
 
-        $rules = [
-            'nom' => 'required|string|max:255',
-            'prenom' => 'required|string|max:255',
-            'fonction' => ['nullable', 'string', 'max:255'],
-            'departement' => 'nullable|string',
-            'email' => ['nullable', 'email', 'unique:profiles,email', 'unique:users,email'],
-            'telephone' => ['nullable', 'string', 'max:64', 'regex:/^[0-9+\\s\\/.()-]{6,64}$/'],
-            'site' => 'nullable|string|max:100',
-            'numero_compte' => 'nullable|string|max:255',
-            'code_agence' => 'nullable|string|max:255',
-            'filiale_id' => 'nullable|integer|exists:filiales,id',
-            'type_contrat' => 'nullable|in:CDI,CDD,Stagiaire,Autre',
-            'statut' => 'nullable|in:actif,inactif,suspendu,sorti',
-            'statut_rh' => 'nullable|string|max:255',
-            'type_office' => 'nullable|in:Back Office,Front Office',
-            'n_plus_1_id' => 'nullable|exists:profiles,id',
-            'date_entree' => 'nullable|date',
-            'motif_arrivee' => 'nullable|string|max:255',
-        ] + $this->rhFieldRules();
-
-        $rules += $this->reglesPiecesDossier();
-
-        if ($peutSensibles) {
-            $rules += $this->remunerationRules();
-            $rules['remuneration_piece'] = 'nullable|file|mimes:pdf,jpg,jpeg,png|max:5120';
-        }
-
         $ayants = $request->input('ayants_droit');
         if (is_array($ayants)) {
             foreach ($ayants as $index => $ligne) {
@@ -249,15 +226,13 @@ class ProfilController extends Controller
             $request->merge(['ayants_droit' => $ayants]);
         }
 
-        if (in_array($request->input('type_contrat'), ['CDD', 'Stagiaire'], true)) {
-            $rules['date_fin_contrat'] = 'required|date';
-        }
+        $this->normaliserChampsRh($request);
 
         if ($erreurEnvoi = $this->erreurEnvoiPiece($request)) {
             return back()->withErrors($erreurEnvoi)->withInput();
         }
 
-        $validated = $request->validate($rules, $this->messagesPiecesDossier());
+        $validated = FormRequestResolver::validated($request, \App\Http\Requests\Profils\StoreProfilRequest::class);
 
         // Générer automatiquement le matricule
         $validated['matricule'] = Profil::generateMatricule();
@@ -428,10 +403,15 @@ class ProfilController extends Controller
                     'createur:id,name',
                 ])
                 ->limit(20),
+            'parcours',
         ]);
 
+        $user->profilCollaborateurAssocie();
+        $estProprietaire = $user->profil && (int) $user->profil->id === (int) $profil->id;
+        $peutGerer = $user->peutGererProfils();
+
         // Préparer les données avec les relations en snake_case pour le frontend
-        $profilData = $profil->toArray();
+        $profilData = ProfilPagePayload::fiche($profil);
         $profilData['n_plus_1'] = $profil->nPlus1 ? $profil->nPlus1->only(['id', 'nom', 'prenom', 'matricule']) : null;
         $profilData['responsable_fonctionnel'] = $profil->responsableFonctionnel
             ? $profil->responsableFonctionnel->only(['id', 'nom', 'prenom', 'matricule'])
@@ -452,6 +432,16 @@ class ProfilController extends Controller
         $profilData['motif_depart'] = $profil->motif_depart;
         $profilData['pointage_statut_label'] = $profil->pointageStatutLabel();
         $profilData['compte_utilisateur'] = $this->compteUtilisateurPourProfil($profil);
+        $profilData['parcours'] = $profil->parcours->map(function ($etape) {
+            return [
+                'id' => $etape->id,
+                'rang' => $etape->rang,
+                'poste' => $etape->poste,
+                'departement' => $etape->departement,
+                'date_debut' => $etape->date_debut?->format('Y-m-d'),
+                'date_fin' => $etape->date_fin?->format('Y-m-d'),
+            ];
+        })->values();
         $profilData['mouvements'] = $profil->mouvements->map(function ($m) {
             return [
                 'id' => $m->id,
@@ -502,6 +492,12 @@ class ProfilController extends Controller
                     'motif_label' => $ligne->motifLabel(),
                     'commentaire' => $ligne->commentaire,
                     'piece_nom' => $ligne->piece_nom,
+                    'date_integration' => $ligne->date_integration?->format('Y-m-d'),
+                    'departement' => $ligne->departement,
+                    'unite' => $ligne->unite,
+                    'emploi_occupe' => $ligne->emploi_occupe,
+                    'qualification' => $ligne->qualification,
+                    'composantes' => $ligne->composantesAffichees(),
                 ])
                 ->values();
         }
@@ -535,10 +531,28 @@ class ProfilController extends Controller
                 ->values();
         }
 
+        $profilData['documents_annexes'] = $profil->documentsAnnexes->map(fn (ProfilDocument $document) => [
+            'id' => $document->id,
+            'libelle' => $document->libelle,
+            'type' => $document->type,
+            'type_label' => $document->typeLabel(),
+            'nom' => $document->nom,
+            'statut' => $document->statut ?? ProfilDocument::STATUT_VALIDE,
+            'statut_label' => $document->statutLabel(),
+            'source' => $document->source ?? ProfilDocument::SOURCE_RH,
+            'motif_refus' => $document->motif_refus,
+            'created_at' => $document->created_at?->format('Y-m-d'),
+            'valide_le' => $document->valide_le?->format('Y-m-d'),
+        ])->values();
+
         return Inertia::render('profils/Show', [
             'profil' => $profilData,
             'etapes' => StaffDossierEtapes::pour($user),
-            'peutGerer' => $user->isAdmin() || $user->isRh() || $user->isResponsableRh(),
+            'peutGerer' => $peutGerer,
+            'peutDeclarerDocuments' => $estProprietaire || $peutGerer,
+            'peutValiderDocumentsRh' => ($user->isRh() || $user->isResponsableRh()) && ! $user->isAdmin(),
+            'peutValiderDocumentsDrh' => $user->isResponsableRh() && ! $user->isAdmin(),
+            'typesDocumentsAdministratifs' => ProfilDocument::TYPES,
         ]);
     }
 
@@ -591,6 +605,15 @@ class ProfilController extends Controller
         $filiales = Filiale::where('actif', true)->orderBy('nom')->get(['id', 'nom']);
 
         $profil->load('documentsAnnexes');
+        $profil->mode_travail = Profil::normaliserModeTravail($profil->mode_travail) ?? $profil->mode_travail;
+        $profil->statut_professionnel = Profil::normaliserStatutProfessionnel($profil->statut_professionnel) ?? $profil->statut_professionnel;
+        $profil->makeHidden([
+            'piece_identite_chemin',
+            'document_contrat_chemin',
+            'photo_identite_chemin',
+            'cv_chemin',
+            'numero_compte',
+        ]);
 
         return Inertia::render('profils/Edit', [
             'profil' => $profil,
@@ -615,10 +638,6 @@ class ProfilController extends Controller
             abort(403, 'Vous n\'avez pas accès à ce profil.');
         }
 
-        $linkedUserId = User::query()
-            ->whereRaw('LOWER(TRIM(email)) = ?', [strtolower(trim((string) $request->input('email', $profil->email ?? '')))])
-            ->value('id');
-
         $ayants = $request->input('ayants_droit');
         if (is_array($ayants)) {
             foreach ($ayants as $index => $ligne) {
@@ -629,46 +648,13 @@ class ProfilController extends Controller
             $request->merge(['ayants_droit' => $ayants]);
         }
 
-        $rules = [
-            'nom' => 'sometimes|required|string|max:255',
-            'prenom' => 'sometimes|required|string|max:255',
-            'matricule' => 'sometimes|required|string|max:50|unique:profiles,matricule,'.$profil->id,
-            'fonction' => ['nullable', 'string', 'max:255'],
-            'departement' => 'nullable|string',
-            'email' => [
-                'nullable',
-                'email',
-                Rule::unique('profiles', 'email')->ignore($profil->id),
-                Rule::unique('users', 'email')->ignore($linkedUserId),
-            ],
-            'telephone' => ['nullable', 'string', 'max:64', 'regex:/^[0-9+\\s\\/.()-]{6,64}$/'],
-            'site' => 'nullable|string|max:100',
-            'numero_compte' => 'nullable|string|max:255',
-            'code_agence' => 'nullable|string|max:255',
-            'filiale_id' => 'nullable|integer|exists:filiales,id',
-            'type_contrat' => 'nullable|in:CDI,CDD,Stagiaire,Autre',
-            'statut' => 'nullable|in:actif,inactif',
-            'statut_rh' => 'nullable|string|max:255',
-            'type_office' => 'nullable|in:Back Office,Front Office',
-            'n_plus_1_id' => 'nullable|exists:profiles,id',
-            'date_entree' => 'nullable|date',
-            'date_sortie' => 'nullable|date',
-            'motif_depart' => 'nullable|string|max:255',
-        ] + $this->rhFieldRules() + [
-            'signature' => 'nullable|string',
-            'replace_signature' => 'nullable|boolean',
-            'signature_file' => 'nullable|image|max:2048',
-        ] + $this->reglesPiecesDossier();
-
-        if (in_array($request->input('type_contrat'), ['CDD', 'Stagiaire'], true)) {
-            $rules['date_fin_contrat'] = 'required|date';
-        }
+        $this->normaliserChampsRh($request);
 
         if ($erreurEnvoi = $this->erreurEnvoiPiece($request)) {
             return back()->withErrors($erreurEnvoi)->withInput();
         }
 
-        $validated = $request->validate($rules, $this->messagesPiecesDossier());
+        $validated = FormRequestResolver::validated($request, \App\Http\Requests\Profils\UpdateProfilRequest::class);
 
         // Calculer automatiquement N+2 : le N+1 du N+1
         $nPlus2Id = null;
@@ -776,20 +762,6 @@ class ProfilController extends Controller
         }
     }
 
-    /**
-     * @return array<string, string>
-     */
-    private function remunerationRules(): array
-    {
-        return [
-            'remuneration_date_effet' => 'nullable|date|required_with:remuneration_nouveau_brut,remuneration_nouveau_net',
-            'remuneration_date_decision' => 'nullable|date',
-            'remuneration_nouveau_brut' => 'nullable|numeric|min:0|required_with:remuneration_nouveau_net',
-            'remuneration_nouveau_net' => 'nullable|numeric|min:0|required_with:remuneration_nouveau_brut',
-            'remuneration_motif' => 'nullable|in:embauche,augmentation,promotion,revision',
-            'remuneration_commentaire' => 'nullable|string|max:2000',
-        ];
-    }
 
     /**
      * @param  array<string, mixed>  $validated
@@ -834,12 +806,7 @@ class ProfilController extends Controller
             abort(403, 'Vous n\'avez pas accès à ce profil.');
         }
 
-        $validated = $request->validate([
-            'n_plus_1_id' => ['required', 'integer', 'exists:profiles,id', Rule::notIn([$profil->id])],
-        ], [
-            'n_plus_1_id.required' => 'Choisissez le N+1.',
-            'n_plus_1_id.not_in' => 'Un collaborateur ne peut pas être son propre N+1.',
-        ]);
+        $validated = FormRequestResolver::validated($request, \App\Http\Requests\Profils\DefinirNPlus1ProfilRequest::class);
 
         $nPlus1 = Profil::query()->findOrFail($validated['n_plus_1_id']);
         if (! $this->canAccessProfil($nPlus1, $user)) {
@@ -873,22 +840,7 @@ class ProfilController extends Controller
             abort(403, 'Vous n\'avez pas accès à la rémunération de ce profil.');
         }
 
-        $validated = $request->validate([
-            'date_effet' => 'required|date',
-            'date_decision' => 'nullable|date',
-            'nouveau_brut' => 'required|numeric|min:0',
-            'nouveau_net' => 'required|numeric|min:0',
-            'motif' => 'required|in:embauche,augmentation,promotion,revision',
-            'commentaire' => 'nullable|string|max:2000',
-            'piece' => 'nullable|file|mimes:pdf,jpg,jpeg,png|max:5120',
-        ], [
-            'date_effet.required' => 'La date d’effet est obligatoire.',
-            'nouveau_brut.required' => 'Le salaire brut est obligatoire.',
-            'nouveau_net.required' => 'Le salaire net est obligatoire.',
-            'motif.required' => 'Le motif est obligatoire.',
-            'piece.mimes' => 'La pièce justificative doit être un PDF ou une image JPG ou PNG.',
-            'piece.max' => 'La pièce justificative ne doit pas dépasser 5 Mo.',
-        ]);
+        $validated = FormRequestResolver::validated($request, \App\Http\Requests\Profils\StoreProfilRemunerationRequest::class);
 
         $precedente = $profil->remunerations()
             ->whereDate('date_effet', '<=', $validated['date_effet'])
@@ -941,22 +893,7 @@ class ProfilController extends Controller
             ]);
         }
 
-        $validated = $request->validate([
-            'type' => 'required|in:formation,certificat',
-            'intitule' => 'required|string|max:180',
-            'organisme' => 'nullable|string|max:180',
-            'annee' => 'nullable|integer|min:1950|max:2100',
-            'piece' => 'nullable|file|mimes:pdf,jpg,jpeg,png|max:5120',
-        ], [
-            'type.required' => 'Choisissez une formation ou un certificat.',
-            'intitule.required' => 'L’intitulé est obligatoire.',
-            'annee.integer' => 'L’année doit être un nombre.',
-            'annee.min' => 'L’année n’est pas valide.',
-            'annee.max' => 'L’année n’est pas valide.',
-            'piece.mimes' => 'La pièce doit être un PDF ou une image JPG ou PNG.',
-            'piece.max' => 'La pièce ne doit pas dépasser 5 Mo.',
-            'piece.uploaded' => 'La pièce n’a pas pu être envoyée. Le fichier doit faire moins de 5 Mo.',
-        ]);
+        $validated = FormRequestResolver::validated($request, \App\Http\Requests\Profils\StoreProfilFormationRequest::class);
 
         $chemin = null;
         $nomPiece = null;
@@ -1023,7 +960,7 @@ class ProfilController extends Controller
             return back()->withErrors($erreurEnvoi);
         }
 
-        $request->validate($this->reglesPiecesDossier(), $this->messagesPiecesDossier());
+        FormRequestResolver::validated($request, \App\Http\Requests\Profils\StoreProfilDocumentsRequest::class);
 
         if (! $request->hasFile('piece_identite') && ! $request->hasFile('document_contrat') && ! $request->hasFile('photo_identite') && ! $request->hasFile('autre_document') && ! $request->hasFile('cv')) {
             return back()->withErrors([
@@ -1113,46 +1050,6 @@ class ProfilController extends Controller
         }
     }
 
-    /**
-     * @return array<string, string>
-     */
-    private function reglesPiecesDossier(): array
-    {
-        return [
-            'piece_identite' => 'nullable|file|mimes:pdf,jpg,jpeg,png|max:5120',
-            'document_contrat' => 'nullable|file|mimes:pdf,jpg,jpeg,png|max:5120',
-            'photo_identite' => 'nullable|image|mimes:jpg,jpeg,png|max:5120',
-            'autre_document' => 'nullable|file|mimes:pdf,jpg,jpeg,png|max:5120',
-            'autre_libelle' => 'nullable|string|max:120',
-            'cv' => 'nullable|file|mimes:pdf,jpg,jpeg,png|max:5120',
-        ];
-    }
-
-    /**
-     * @return array<string, string>
-     */
-    private function messagesPiecesDossier(): array
-    {
-        return [
-            'piece_identite.mimes' => 'La pièce d’identité doit être un PDF ou une image JPG ou PNG.',
-            'piece_identite.max' => 'La pièce d’identité ne doit pas dépasser 5 Mo.',
-            'piece_identite.uploaded' => 'La pièce d’identité n’a pas pu être envoyée. Le fichier doit faire moins de 5 Mo.',
-            'document_contrat.mimes' => 'Le contrat doit être un PDF ou une image JPG ou PNG.',
-            'document_contrat.max' => 'Le contrat ne doit pas dépasser 5 Mo.',
-            'document_contrat.uploaded' => 'Le contrat n’a pas pu être envoyé. Le fichier doit faire moins de 5 Mo.',
-            'photo_identite.image' => 'La photo d’identité doit être une image JPG ou PNG.',
-            'photo_identite.mimes' => 'La photo d’identité doit être une image JPG ou PNG.',
-            'photo_identite.max' => 'La photo d’identité ne doit pas dépasser 5 Mo.',
-            'photo_identite.uploaded' => 'La photo d’identité n’a pas pu être envoyée. Le fichier doit faire moins de 5 Mo.',
-            'autre_document.mimes' => 'Le document doit être un PDF ou une image JPG ou PNG.',
-            'autre_document.max' => 'Le document ne doit pas dépasser 5 Mo.',
-            'autre_document.uploaded' => 'Le document n’a pas pu être envoyé. Le fichier doit faire moins de 5 Mo.',
-            'autre_libelle.max' => 'L’intitulé ne doit pas dépasser 120 caractères.',
-            'cv.mimes' => 'Le CV doit être un PDF ou une image JPG ou PNG.',
-            'cv.max' => 'Le CV ne doit pas dépasser 5 Mo.',
-            'cv.uploaded' => 'Le CV n’a pas pu être envoyé. Le fichier doit faire moins de 5 Mo.',
-        ];
-    }
 
     /**
      * @return array<string, string>|null
@@ -1229,10 +1126,20 @@ class ProfilController extends Controller
         $nom = $fichier->getClientOriginalName();
         $libelle = trim((string) $request->input('autre_libelle', ''));
 
+        $user = Auth::user();
+        $estDrh = $user && $user->isResponsableRh() && ! $user->isAdmin();
+        $horsCircuitValidation = $user && $user->isAdmin();
+
         $annexe = $profil->documentsAnnexes()->create([
             'libelle' => $libelle !== '' ? $libelle : $nom,
+            'type' => 'autre',
             'nom' => $nom,
             'chemin' => $fichier->store("profils/{$profil->id}/annexes", 'local'),
+            'statut' => ($estDrh || $horsCircuitValidation) ? ProfilDocument::STATUT_VALIDE : ProfilDocument::STATUT_EN_ATTENTE,
+            'source' => ProfilDocument::SOURCE_RH,
+            'soumis_par' => Auth::id(),
+            'valide_par' => ($estDrh || $horsCircuitValidation) ? Auth::id() : null,
+            'valide_le' => ($estDrh || $horsCircuitValidation) ? now() : null,
         ]);
 
         if ($this->estUnCv($annexe->libelle) || $this->estUnCv($annexe->nom)) {
@@ -1296,60 +1203,26 @@ class ProfilController extends Controller
     /**
      * @return array<string, string>
      */
+    private function normaliserChampsRh(Request $request): void
+    {
+        $champs = [];
+
+        if ($request->exists('mode_travail')) {
+            $champs['mode_travail'] = Profil::normaliserModeTravail($request->input('mode_travail'));
+        }
+
+        if ($request->exists('statut_professionnel')) {
+            $champs['statut_professionnel'] = Profil::normaliserStatutProfessionnel($request->input('statut_professionnel'));
+        }
+
+        if ($champs !== []) {
+            $request->merge($champs);
+        }
+    }
+
     private function rhFieldRules(): array
     {
-        return [
-            'matricule_sirh' => 'nullable|string|max:64',
-            'entite' => 'nullable|string|max:255',
-            'nationalite' => 'nullable|string|max:100',
-            'genre' => 'nullable|string|max:20',
-            'date_naissance' => 'nullable|date',
-            'diplome' => 'nullable|string|max:255',
-            'age' => 'nullable|integer|min:0|max:120',
-            'situation_matrimoniale' => 'nullable|string|max:100',
-            'nombre_enfants' => 'nullable|integer|min:0|max:30',
-            'numero_cni' => 'nullable|string|max:64',
-            'categorie' => 'nullable|string|max:100',
-            'duree_contrat' => 'nullable|string|max:100',
-            'date_debut_contrat' => 'nullable|date',
-            'date_fin_contrat' => 'nullable|date',
-            'date_embauche' => 'nullable|date',
-            'dossier_a_jour' => 'nullable|boolean',
-            'anciennete' => 'nullable|string|max:100',
-            'grade' => 'nullable|string|max:100',
-            'h' => 'nullable|string|max:50',
-            'numero_carte_assurance' => 'nullable|string|max:64',
-            'lieu_naissance' => 'nullable|string|max:255',
-            'email_personnel' => 'nullable|email|max:255',
-            'telephone_professionnel' => ['nullable', 'string', 'max:64', 'regex:/^[0-9+\\s\\/.()-]{6,64}$/'],
-            'adresse' => 'nullable|string|max:1000',
-            'ayants_droit' => 'nullable|array|max:15',
-            'ayants_droit.*.nom' => 'nullable|string|max:255',
-            'ayants_droit.*.lien' => 'nullable|string|max:100',
-            'ayants_droit.*.date_naissance' => 'nullable|date',
-            'adhesion_assurance' => 'nullable|boolean',
-            'assureur' => 'nullable|string|max:255',
-            'taux_couverture' => 'nullable|string|max:20',
-            'beneficiaires_assurance' => 'nullable|array|max:15',
-            'beneficiaires_assurance.*.nom' => 'nullable|string|max:255',
-            'beneficiaires_assurance.*.lien' => 'nullable|string|max:100',
-            'direction' => 'nullable|string|max:255',
-            'code_poste' => 'nullable|string|max:64',
-            'famille_metier' => 'nullable|string|max:255',
-            'niveau' => 'nullable|string|max:100',
-            'equipe' => 'nullable|string|max:255',
-            'responsable_fonctionnel_id' => 'nullable|exists:profiles,id',
-            'niveau_hierarchique' => 'nullable|string|max:100',
-            'nombre_supervises' => 'nullable|integer|min:0|max:500',
-            'statut_professionnel' => 'nullable|in:actif,suspendu,sorti',
-            'date_debut_essai' => 'nullable|date',
-            'date_fin_essai' => 'nullable|date',
-            'validation_essai' => 'nullable|in:en_cours,valide,non_valide',
-            'pays' => 'nullable|string|max:100',
-            'ville' => 'nullable|string|max:100',
-            'mode_travail' => 'nullable|in:presentiel,hybride,teletravail',
-            'date_derniere_affectation' => 'nullable|date',
-        ];
+        return ProfilValidation::rhFieldRules();
     }
 
     /**
@@ -1401,9 +1274,7 @@ class ProfilController extends Controller
     {
         $user = Auth::user();
 
-        $request->validate([
-            'file' => 'required|mimes:xlsx,xls|max:10240',
-        ]);
+        FormRequestResolver::validated($request, \App\Http\Requests\Profils\ImportProfilsRequest::class);
 
         set_time_limit(600);
 
@@ -1524,6 +1395,11 @@ class ProfilController extends Controller
      */
     public function exportRevueAcces(Request $request)
     {
+        $user = Auth::user();
+        if (! $user?->isExecuteurIt()) {
+            abort(403, 'Accès non autorisé. Vous n\'avez pas les permissions nécessaires.');
+        }
+
         $query = $this->filteredProfilsQuery($request);
 
         $fileName = 'revue_acces_'.date('Y-m-d_His').'.xlsx';
@@ -1577,7 +1453,10 @@ class ProfilController extends Controller
         if ($request->has('departement') && $request->departement) {
             $departement = Departement::find($request->departement);
             if ($departement) {
-                $query->where('departement', $departement->nom);
+                $query->where(function ($q) use ($departement) {
+                    $q->where('departement_id', $departement->id)
+                        ->orWhere('departement', $departement->nom);
+                });
             }
         }
 
@@ -1588,7 +1467,10 @@ class ProfilController extends Controller
         if ($request->has('site') && $request->site) {
             $agence = Agence::find($request->site);
             if ($agence) {
-                $query->where('site', $agence->nom);
+                $query->where(function ($q) use ($agence) {
+                    $q->where('agence_id', $agence->id)
+                        ->orWhere('site', $agence->nom);
+                });
             }
         }
 
@@ -1600,6 +1482,12 @@ class ProfilController extends Controller
             TableauBordRh::appliquerEntite($query, (string) $request->entite, $user);
         }
 
+        $au = TableauBordRh::snapshotDemande($request);
+
+        if ($au !== null) {
+            TableauBordRh::appliquerPresenceAu($query, $au);
+        }
+
         if ($request->filled('alerte')) {
             TableauBordRh::appliquerAlerte($query, (string) $request->alerte);
         }
@@ -1609,6 +1497,7 @@ class ProfilController extends Controller
                 $query,
                 (string) $request->input('categorie_rh', ''),
                 $request->filled('sexe') ? (string) $request->sexe : null,
+                $au,
             );
         }
 
@@ -1617,15 +1506,16 @@ class ProfilController extends Controller
                 $query,
                 (string) $request->input('population_rh', ''),
                 $request->filled('office') ? (string) $request->office : null,
+                $au,
             );
         }
 
         if ($request->filled('nationalite_rh')) {
-            TableauBordRh::appliquerNationaliteRh($query, (string) $request->nationalite_rh);
+            TableauBordRh::appliquerNationaliteRh($query, (string) $request->nationalite_rh, $au);
         }
 
         if ($request->filled('contrat_rh')) {
-            TableauBordRh::appliquerContratRh($query, (string) $request->contrat_rh);
+            TableauBordRh::appliquerContratRh($query, (string) $request->contrat_rh, $au);
         }
 
         if ($request->filled('search')) {

@@ -314,7 +314,7 @@ const confirmDeleteMission = () => {
                 </div>
             </div>
 
-            <div :class="[missionCard, '!p-0 overflow-hidden']">
+            <div :class="[missionCard, '!p-0 overflow-x-auto']">
             <MissionDashboardSearch
                 :filtre-numero="props.filtreNumero"
                 :filtre-demandeur="props.filtreDemandeur"

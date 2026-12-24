@@ -144,6 +144,38 @@ const breadcrumbs: BreadcrumbItem[] = [
     },
 ];
 
+const normaliserModeTravail = (valeur?: string | null): '' | 'presentiel' | 'hybride' | 'teletravail' => {
+    const texte = (valeur || '')
+        .normalize('NFD')
+        .replace(/\p{Diacritic}/gu, '')
+        .toLowerCase();
+
+    if (texte.includes('hybrid')) {
+        return 'hybride';
+    }
+    if (texte.includes('tele')) {
+        return 'teletravail';
+    }
+    if (texte.includes('present')) {
+        return 'presentiel';
+    }
+
+    return '';
+};
+
+const normaliserStatutProfessionnel = (valeur?: string | null): 'actif' | 'suspendu' | 'sorti' => {
+    const texte = (valeur || '').toLowerCase();
+
+    if (texte === 'suspendu' || texte === 'suspendue') {
+        return 'suspendu';
+    }
+    if (texte === 'sorti' || texte === 'sortie' || texte === 'inactif') {
+        return 'sorti';
+    }
+
+    return 'actif';
+};
+
 const form = useForm({
     nom: props.profil.nom,
     prenom: props.profil.prenom,
@@ -211,14 +243,16 @@ const form = useForm({
     responsable_fonctionnel_id: props.profil.responsable_fonctionnel_id || null,
     niveau_hierarchique: props.profil.niveau_hierarchique || '',
     nombre_supervises: props.profil.nombre_supervises ?? '',
-    statut_professionnel: (props.profil.statut_professionnel
-        || (props.profil.statut === 'inactif' ? 'sorti' : 'actif')) as 'actif' | 'suspendu' | 'sorti',
+    statut_professionnel: normaliserStatutProfessionnel(
+        props.profil.statut_professionnel
+            || (props.profil.statut === 'inactif' ? 'sorti' : 'actif'),
+    ),
     date_debut_essai: props.profil.date_debut_essai ? String(props.profil.date_debut_essai).slice(0, 10) : '',
     date_fin_essai: props.profil.date_fin_essai ? String(props.profil.date_fin_essai).slice(0, 10) : '',
     validation_essai: (props.profil.validation_essai || '') as '' | 'en_cours' | 'valide' | 'non_valide',
     pays: props.profil.pays || '',
     ville: props.profil.ville || '',
-    mode_travail: (props.profil.mode_travail || '') as '' | 'presentiel' | 'hybride' | 'teletravail',
+    mode_travail: normaliserModeTravail(props.profil.mode_travail),
     date_derniere_affectation: props.profil.date_derniere_affectation ? String(props.profil.date_derniere_affectation).slice(0, 10) : '',
     signature: props.profil.signature ?? '',
     replace_signature: false,

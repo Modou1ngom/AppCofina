@@ -5,6 +5,11 @@ import { type BreadcrumbItem } from '@/types';
 import { Button } from '@/components/ui/button';
 import { Eye, Pencil, Trash2 } from 'lucide-vue-next';
 
+import { useAppDialog } from '@/composables/useAppDialog';
+
+
+const { confirmer: confirmerDialogue } = useAppDialog();
+
 interface Row {
     id: number;
     user_id: number;
@@ -30,8 +35,8 @@ defineProps<Props>();
 const page = usePage();
 const isAdmin = Boolean((page.props.auth as { isAdmin?: boolean } | undefined)?.isAdmin);
 
-const supprimer = (id: number) => {
-    if (!confirm('Supprimer cette demande ?')) return;
+const supprimer = async (id: number) => {
+    if (!await confirmerDialogue('Supprimer cette demande ?')) return;
     router.delete(`/avances-salaire/${id}`, { preserveScroll: true });
 };
 
@@ -60,7 +65,7 @@ const libelleStatut = (d: Row) => d.statut_label ?? statutLabel(d.statut);
         <div class="p-6">
             <h1 class="text-2xl font-semibold tracking-tight">File validation </h1>
           
-            <div class="mt-6 rounded-md border">
+            <div class="mt-6 overflow-x-auto rounded-md border">
                 <table class="w-full text-sm">
                     <thead class="bg-muted/50 border-b">
                         <tr>

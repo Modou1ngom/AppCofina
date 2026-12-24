@@ -8,6 +8,11 @@ import ListeConsultation, { type CarteConsultation } from '@/components/ListeCon
 import { Eye, Pencil, Trash2 } from 'lucide-vue-next';
 import { computed } from 'vue';
 
+import { useAppDialog } from '@/composables/useAppDialog';
+
+
+const { confirmer: confirmerDialogue } = useAppDialog();
+
 interface ServiceLigne {
     id: number;
     nom: string;
@@ -30,7 +35,7 @@ const props = withDefaults(defineProps<{
 
 const currentPage = computed(() => props.services.current_page || props.services.meta?.current_page || 1);
 const totalItems = computed(() => props.services.total || props.services.meta?.total || 0);
-const perPage = computed(() => props.services.per_page || props.services.meta?.per_page || 5);
+const perPage = computed(() => props.services.per_page || props.services.meta?.per_page || 15);
 
 const visiter = (page: number, perPageValue = perPage.value) => {
     const params = new URLSearchParams(window.location.search);
@@ -76,8 +81,8 @@ const cartes = computed<CarteConsultation[]>(() => tableData.value.map((service)
 
 const breadcrumbs: BreadcrumbItem[] = [{ title: 'Services', href: '/services' }];
 
-const supprimer = (id: number) => {
-    if (confirm('Supprimer ce service ?')) {
+const supprimer = async (id: number) => {
+    if (await confirmerDialogue('Supprimer ce service ?')) {
         router.delete(`/services/${id}`);
     }
 };

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Head, Link, router, useForm } from '@inertiajs/vue3';
+import { Head, Link, router, useForm, usePage } from '@inertiajs/vue3';
 import AppLayout from '@/layouts/AppLayout.vue';
 import {
     Dialog,
@@ -18,6 +18,11 @@ import {
 import { type BreadcrumbItem } from '@/types';
 import { Activity, Award, Briefcase, Building2, Calendar, Camera, Check, ChevronDown, ChevronRight, Clock, Coins, FileText, Files, GraduationCap, Hash, History, Home, Mail, MapPin, Network, ScrollText, Star, TrendingUp, Users, Wallet } from 'lucide-vue-next';
 import { computed, ref } from 'vue';
+
+import { useAppDialog } from '@/composables/useAppDialog';
+
+
+const { confirmer: confirmerDialogue, demander } = useAppDialog();
 
 interface Props {
     profil: {
@@ -111,8 +116,15 @@ interface Props {
         documents_annexes?: Array<{
             id: number;
             libelle: string;
+            type?: string | null;
+            type_label?: string | null;
             nom: string;
+            statut?: string | null;
+            statut_label?: string | null;
+            source?: string | null;
+            motif_refus?: string | null;
             created_at?: string | null;
+            valide_le?: string | null;
         }>;
         responsable_fonctionnel?: { prenom: string; nom: string; matricule: string } | null;
         n_plus_1?: {
@@ -132,6 +144,14 @@ interface Props {
             prenom: string;
             nom: string;
             matricule: string;
+        }>;
+        parcours?: Array<{
+            id: number;
+            rang: number;
+            poste: string;
+            departement: string | null;
+            date_debut: string | null;
+            date_fin: string | null;
         }>;
         mouvements?: Array<{
             id: number;
@@ -158,6 +178,12 @@ interface Props {
             motif_label: string;
             commentaire: string | null;
             piece_nom?: string | null;
+            date_integration?: string | null;
+            departement?: string | null;
+            unite?: string | null;
+            emploi_occupe?: string | null;
+            qualification?: string | null;
+            composantes?: Array<{ libelle: string; montant: string | number | null }>;
         }>;
         evaluations?: Array<{
             id: number;
@@ -183,11 +209,30 @@ interface Props {
     };
     etapes?: Array<{ key: string; label: string }>;
     peutGerer?: boolean;
+    peutDeclarerDocuments?: boolean;
+    peutValiderDocumentsRh?: boolean;
+    peutValiderDocumentsDrh?: boolean;
+    typesDocumentsAdministratifs?: Record<string, string>;
 }
 
 const props = defineProps<Props>();
+const page = usePage();
 
 const peutGerer = computed(() => props.peutGerer !== false);
+const peutGererMouvements = computed(() => Boolean((page.props.auth as { peutGererMouvements?: boolean } | undefined)?.peutGererMouvements));
+const peutDeclarerDocuments = computed(() => props.peutDeclarerDocuments === true);
+const peutValiderDocumentsRh = computed(() => props.peutValiderDocumentsRh === true);
+const peutValiderDocumentsDrh = computed(() => props.peutValiderDocumentsDrh === true);
+const typesDocumentsAdministratifs = computed(() => props.typesDocumentsAdministratifs ?? {
+    cni: 'CNI / pièce d’identité',
+    passeport: 'Passeport',
+    attestation_domicile: 'Attestation de domicile',
+    rib: 'RIB / identité bancaire',
+    diplome: 'Diplôme',
+    certificat_medical: 'Certificat médical',
+    acte_naissance: 'Acte de naissance',
+    autre: 'Autre document',
+});
 
 const etapes = computed(() =>
     props.etapes && props.etapes.length > 0
@@ -324,10 +369,10 @@ const faitsIdentite = computed(() => {
 });
 
 const infosCles = computed(() => [
-    { label: 'Poste actuel', valeur: props.profil.fonction || '—', icone: Network, ton: 'bg-blue-50 text-blue-600' },
-    { label: 'Grade', valeur: props.profil.grade || '—', icone: TrendingUp, ton: 'bg-emerald-50 text-emerald-600' },
-    { label: 'Ancienneté', valeur: props.profil.anciennete || '—', icone: Calendar, ton: 'bg-violet-50 text-violet-600' },
-    { label: 'Affectation', valeur: affectationCourte.value, icone: MapPin, ton: 'bg-orange-50 text-orange-600' },
+    { label: 'Poste actuel', valeur: props.profil.fonction || '—', icone: Network, ton: 'bg-[#EFF6FF] text-[#2563EB]' },
+    { label: 'Grade', valeur: props.profil.grade || '—', icone: TrendingUp, ton: 'bg-[#ECFDF5] text-[#059669]' },
+    { label: 'Ancienneté', valeur: props.profil.anciennete || '—', icone: Calendar, ton: 'bg-[#FFF1F2] text-[#BE123C]' },
+    { label: 'Affectation', valeur: affectationCourte.value, icone: MapPin, ton: 'bg-[#FFF7ED] text-[#EA580C]' },
 ]);
 
 const affectationCourte = computed(() => {
@@ -358,7 +403,8 @@ const lieuLisible = (valeur: string | null | undefined) => {
 };
 
 const resumeParcours = computed(() => {
-    const entree = formatDate(props.profil.date_embauche || props.profil.date_entree);
+    // Aligner sur la « Date d’entrée » affichée en en-tête (pas date_embauche).
+    const entree = formatDate(props.profil.date_entree || props.profil.date_embauche);
     const ville = lieuLisible(props.profil.ville);
     const pays = lieuLisible(props.profil.pays);
     const lieu = ville && pays ? `${ville} (${pays})` : ville || pays || props.profil.entite || props.profil.filiale?.nom;
@@ -433,6 +479,22 @@ const jourAvant = (iso: string) => {
 
 const historiqueParcours = computed(() => {
     const profil = props.profil;
+    const etapesImportees = profil.parcours ?? [];
+    if (etapesImportees.length > 0) {
+        return etapesImportees.map((etape, index, liste) => {
+            const actuel = etape.rang === 0;
+            return {
+                id: String(etape.id),
+                date: periodeParcours(etape.date_debut, etape.date_fin, actuel),
+                titre: etape.poste,
+                detail: etape.departement || '',
+                badge: actuel ? 'Poste actuel' : 'Poste antérieur',
+                classe: classeBadgeParcours(actuel, ''),
+                point: index === liste.length - 1 && liste.length > 1,
+            };
+        });
+    }
+
     const mouvements = profil.mouvements ?? [];
     const carrieres = mouvements.filter((mouvement) => !miseAJourProfil(mouvement));
 
@@ -440,7 +502,7 @@ const historiqueParcours = computed(() => {
         return profil.fonction
             ? [{
                 id: 'actuel',
-                date: periodeParcours(profil.date_embauche || profil.date_entree, null, true),
+                date: periodeParcours(profil.date_entree || profil.date_embauche, null, true),
                 titre: profil.fonction,
                 detail: [profil.departement, profil.site].filter(Boolean).join(' · '),
                 badge: 'Poste actuel',
@@ -582,8 +644,34 @@ const documentsEtendus = ref(false);
 
 const estUnCv = (nom: string) => /\bcv\b|curriculum\s+vitae|\bc\.v\./i.test(nom);
 
+const classeStatutDocument = (statut: string | null | undefined) => {
+    if (statut === 'en_attente') {
+        return 'bg-amber-50 text-amber-800';
+    }
+    if (statut === 'refuse') {
+        return 'bg-red-50 text-red-800';
+    }
+    if (statut === 'valide') {
+        return 'bg-emerald-50 text-emerald-800';
+    }
+    return 'bg-slate-100 text-slate-700';
+};
+
 const documents = computed(() => {
-    const lignes: Array<{ id: string; annexeId?: number; nom: string; date: string; url?: string; badge: string }> = [];
+    const lignes: Array<{
+        id: string;
+        annexeId?: number;
+        nom: string;
+        date: string;
+        url?: string;
+        badge: string;
+        statut?: string | null;
+        statutLabel?: string | null;
+        motifRefus?: string | null;
+        source?: string | null;
+        peutRetirer?: boolean;
+        peutValider?: boolean;
+    }> = [];
     if (props.profil.piece_identite_nom) {
         lignes.push({
             id: 'cni',
@@ -591,6 +679,8 @@ const documents = computed(() => {
             date: formatDate(props.profil.piece_identite_depose_le),
             url: `/profils/${props.profil.id}/documents/piece-identite`,
             badge: extensionDocument(props.profil.piece_identite_nom) === 'pdf' ? 'PDF' : 'IMG',
+            statut: 'valide',
+            statutLabel: 'Validé',
         });
     }
     if (props.profil.document_contrat_nom) {
@@ -600,6 +690,8 @@ const documents = computed(() => {
             date: formatDate(props.profil.document_contrat_depose_le),
             url: `/profils/${props.profil.id}/documents/contrat`,
             badge: extensionDocument(props.profil.document_contrat_nom) === 'pdf' ? 'PDF' : 'IMG',
+            statut: 'valide',
+            statutLabel: 'Validé',
         });
     }
     if (props.profil.cv_nom) {
@@ -609,16 +701,33 @@ const documents = computed(() => {
             date: formatDate(props.profil.cv_depose_le),
             url: `/profils/${props.profil.id}/documents/cv`,
             badge: extensionDocument(props.profil.cv_nom) === 'pdf' ? 'PDF' : 'IMG',
+            statut: 'valide',
+            statutLabel: 'Validé',
         });
     }
     (props.profil.documents_annexes ?? []).forEach((document) => {
+        const enAttente = document.statut === 'en_attente';
         lignes.push({
             id: `annexe-${document.id}`,
             annexeId: document.id,
-            nom: document.libelle && document.libelle !== document.nom ? `${document.libelle} — ${document.nom}` : document.nom,
+            nom: document.type_label
+                ? `${document.type_label} — ${document.nom}`
+                : document.libelle && document.libelle !== document.nom
+                    ? `${document.libelle} — ${document.nom}`
+                    : document.nom,
             date: formatDate(document.created_at),
             url: `/profils/${props.profil.id}/documents/annexes/${document.id}`,
             badge: extensionDocument(document.nom) === 'pdf' ? 'PDF' : 'IMG',
+            statut: document.statut ?? 'valide',
+            statutLabel: document.statut_label ?? 'Validé',
+            motifRefus: document.motif_refus,
+            source: document.source,
+            peutRetirer: peutGerer.value || (peutDeclarerDocuments.value && enAttente && document.source === 'staff'),
+            peutValider: enAttente && (
+                document.source === 'rh'
+                    ? peutValiderDocumentsDrh.value
+                    : peutValiderDocumentsRh.value
+            ),
         });
     });
     (props.profil.remunerations ?? []).forEach((ligne) => {
@@ -628,11 +737,54 @@ const documents = computed(() => {
                 nom: ligne.piece_nom,
                 date: formatDate(ligne.date_effet),
                 badge: extensionDocument(ligne.piece_nom) === 'pdf' ? 'PDF' : 'IMG',
+                statut: 'valide',
+                statutLabel: 'Validé',
             });
         }
     });
     return lignes;
 });
+
+const saisieDocumentAdministratif = ref(false);
+const documentAdministratifForm = useForm({
+    type: 'cni',
+    libelle: '',
+    fichier: null as File | null,
+});
+
+const ouvrirDeclarationDocument = () => {
+    documentAdministratifForm.reset();
+    documentAdministratifForm.type = 'cni';
+    documentAdministratifForm.clearErrors();
+    saisieDocumentAdministratif.value = true;
+};
+
+const enregistrerDocumentAdministratif = () => {
+    documentAdministratifForm.post(`/profils/${props.profil.id}/documents-administratifs`, {
+        forceFormData: true,
+        preserveScroll: true,
+        onSuccess: () => {
+            saisieDocumentAdministratif.value = false;
+            documentAdministratifForm.reset();
+        },
+    });
+};
+
+const validerDocumentAnnexe = (id: number) => {
+    router.post(`/profils/${props.profil.id}/documents/annexes/${id}/valider`, {}, { preserveScroll: true });
+};
+
+const refuserDocumentAnnexe = async (id: number) => {
+    const motif = await demander('Motif du refus (optionnel)') ?? '';
+    router.post(`/profils/${props.profil.id}/documents/annexes/${id}/refuser`, { motif_refus: motif }, { preserveScroll: true });
+};
+
+const retirerDocumentAdministratif = async (id: number) => {
+    if (!await confirmerDialogue('Retirer ce document ?')) {
+        return;
+    }
+    router.delete(`/profils/${props.profil.id}/documents-administratifs/${id}`, { preserveScroll: true });
+};
 
 const documentsVisibles = computed(() => (documentsEtendus.value ? documents.value : documents.value.slice(0, 3)));
 
@@ -907,12 +1059,15 @@ const importerPhoto = (event: Event) => {
     });
 };
 
-const lienVoirTout = 'inline-flex h-8 shrink-0 items-center gap-0.5 whitespace-nowrap rounded-md text-[13px] font-semibold text-[var(--fiche-accent)] transition-colors hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fiche-accent)] focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50';
-const carte = 'flex h-full min-w-0 flex-col rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-sm transition-shadow hover:shadow-md';
+const lienVoirTout = 'inline-flex h-8 shrink-0 items-center gap-0.5 whitespace-nowrap rounded-md text-[13px] font-semibold text-[#9F1239] transition-colors hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#9F1239] focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50';
+const carte = 'fiche-carte flex h-full min-w-0 flex-col rounded-[1.35rem] border border-[#ECE7E4] bg-white/95 p-5 shadow-[0_1px_2px_rgba(28,25,23,0.04),0_14px_32px_rgba(28,25,23,0.05)] backdrop-blur-sm transition-[transform,box-shadow] duration-200 hover:-translate-y-0.5 hover:shadow-[0_8px_28px_rgba(28,25,23,0.08)]';
 const carteRangee = `${carte} overflow-hidden`;
 const enteteCarte = 'mb-4 flex min-h-8 items-center justify-between gap-3';
-const texteSecondaire = 'text-[13px] leading-5 text-[#475569]';
-const boutonFocus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fiche-accent)] focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50';
+const iconeCarte = 'grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-[#FFF1F2] text-[#9F1239] ring-1 ring-[#FECDD3]/70';
+const texteSecondaire = 'text-[13px] leading-5 text-[#78716C]';
+const boutonFocus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#9F1239] focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50';
+const boutonPrimaire = 'inline-flex h-10 items-center gap-2 rounded-full bg-[#9F1239] px-4 text-sm font-semibold text-white shadow-sm transition hover:bg-[#881337]';
+const boutonSecondaire = 'inline-flex h-10 items-center gap-2 rounded-full border border-[#E7E5E4] bg-white px-4 text-sm font-semibold text-[#1C1917] shadow-sm transition hover:bg-[#FAFAF9]';
 
 const breadcrumbs: BreadcrumbItem[] = [
     {
@@ -930,40 +1085,39 @@ const breadcrumbs: BreadcrumbItem[] = [
     <Head :title="`${profil.prenom} ${profil.nom}`" />
 
     <AppLayout :breadcrumbs="breadcrumbs">
-        <div class="fiche-page flex flex-col gap-5 bg-[#F8FAFC] px-4 pb-6 pt-5 sm:px-6">
-            <section class="overflow-hidden rounded-2xl border border-[#E2E8F0] bg-white shadow-sm">
-                <div class="relative h-28 overflow-hidden bg-gradient-to-r from-[#991B1B] via-[#DC2626] to-[#EF4444] sm:h-32">
-                    <div class="absolute inset-0 bg-[radial-gradient(circle_at_20%_-20%,rgba(255,255,255,0.18),transparent_45%)]"></div>
-                    <svg class="absolute -right-10 -top-16 h-72 w-72 text-white/10" viewBox="0 0 200 200" fill="none" aria-hidden="true">
+        <div class="fiche-page flex flex-col gap-5 px-4 pb-8 pt-5 sm:px-6">
+            <section class="fiche-hero overflow-hidden rounded-[1.5rem] border border-[#ECE7E4] bg-white shadow-[0_1px_2px_rgba(28,25,23,0.04),0_18px_40px_rgba(28,25,23,0.06)]">
+                <div class="relative h-28 overflow-hidden sm:h-36">
+                    <div class="absolute inset-0 bg-gradient-to-br from-[#4C0519] via-[#9F1239] to-[#BE123C]" />
+                    <div class="absolute inset-0 bg-[radial-gradient(circle_at_18%_-10%,rgba(253,164,175,0.35),transparent_42%)]" />
+                    <div class="absolute inset-0 opacity-20 mix-blend-soft-light" style="background-image:url(&quot;data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E&quot;)" />
+                    <svg class="absolute -right-8 -top-12 h-64 w-64 text-white/10" viewBox="0 0 200 200" fill="none" aria-hidden="true">
                         <circle cx="100" cy="100" r="96" stroke="currentColor" stroke-width="2" />
-                        <circle cx="100" cy="100" r="70" stroke="currentColor" stroke-width="14" />
+                        <circle cx="100" cy="100" r="70" stroke="currentColor" stroke-width="12" />
                         <path d="M100 30a70 70 0 0 1 0 140z" fill="currentColor" />
-                    </svg>
-                    <svg class="absolute right-56 top-6 hidden h-24 w-24 text-white/10 md:block" viewBox="0 0 100 100" fill="none" aria-hidden="true">
-                        <circle cx="50" cy="50" r="46" stroke="currentColor" stroke-width="3" />
                     </svg>
                     <span
                         v-if="profil.dossier_a_jour === true"
-                        class="absolute right-4 top-4 inline-flex items-center gap-1 rounded-full bg-white/95 px-2.5 py-1 text-xs font-semibold text-emerald-700 shadow-sm"
+                        class="absolute right-4 top-4 inline-flex items-center gap-1 rounded-full bg-white/95 px-2.5 py-1 text-xs font-semibold text-emerald-700 shadow-sm backdrop-blur"
                     >Profil à jour <Check class="h-3.5 w-3.5" /></span>
                     <span
                         v-else-if="profil.dossier_a_jour === false"
-                        class="absolute right-4 top-4 rounded-full bg-white/95 px-2.5 py-1 text-xs font-semibold text-amber-800 shadow-sm"
+                        class="absolute right-4 top-4 rounded-full bg-white/95 px-2.5 py-1 text-xs font-semibold text-amber-800 shadow-sm backdrop-blur"
                     >Profil à compléter</span>
                 </div>
 
-                <div class="px-5 pb-5 sm:px-6">
+                <div class="px-5 pb-6 sm:px-6">
                     <div class="flex flex-col gap-4 sm:flex-row sm:items-start">
                             <div class="relative -mt-14 w-fit shrink-0">
                                 <img
                                     v-if="profil.photo_identite"
                                     :src="`/profils/${profil.id}/documents/photo`"
                                     :alt="`Photo de ${profil.prenom} ${profil.nom}`"
-                                    class="h-32 w-32 rounded-2xl bg-slate-100 object-cover shadow-md ring-4 ring-white"
+                                    class="h-32 w-32 rounded-[1.35rem] bg-slate-100 object-cover shadow-[0_12px_28px_rgba(28,25,23,0.18)] ring-4 ring-white"
                                 />
                                 <div
                                     v-else
-                                    class="flex h-32 w-32 items-center justify-center rounded-2xl bg-[#FEE2E2] text-4xl font-bold text-[#B91C1C] shadow-md ring-4 ring-white"
+                                    class="flex h-32 w-32 items-center justify-center rounded-[1.35rem] bg-gradient-to-br from-[#FECDD3] to-[#FDA4AF] text-4xl font-semibold tracking-tight text-[#9F1239] shadow-[0_12px_28px_rgba(28,25,23,0.18)] ring-4 ring-white"
                                     :aria-label="`Initiales de ${profil.prenom} ${profil.nom}`"
                                 >
                                     {{ initiales }}
@@ -971,7 +1125,7 @@ const breadcrumbs: BreadcrumbItem[] = [
                                 <button
                                     v-if="peutGerer"
                                     type="button"
-                                    class="absolute -bottom-1 -right-1 inline-flex h-8 w-8 items-center justify-center rounded-full border-2 border-white bg-[#2563EB] text-white shadow-md hover:bg-[#1D4ED8]"
+                                    class="absolute -bottom-1 -right-1 inline-flex h-8 w-8 items-center justify-center rounded-full border-2 border-white bg-[#9F1239] text-white shadow-md hover:bg-[#881337]"
                                     :class="boutonFocus"
                                     :disabled="envoiPhoto"
                                     :aria-label="profil.photo_identite ? 'Remplacer la photo' : 'Importer une photo'"
@@ -984,13 +1138,13 @@ const breadcrumbs: BreadcrumbItem[] = [
                         <div class="flex min-w-0 flex-1 flex-col gap-3 sm:pt-3 xl:flex-row xl:items-start xl:justify-between">
                             <div class="min-w-0">
                                 <div class="flex flex-wrap items-center gap-2">
-                                    <h1 class="text-2xl font-bold tracking-tight text-[#0F172A]">{{ profil.prenom }} {{ profil.nom }}</h1>
+                                    <h1 class="fiche-title text-2xl tracking-tight text-[#1C1917] sm:text-[1.75rem]">{{ profil.prenom }} {{ profil.nom }}</h1>
                                     <span class="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold" :class="statutVisuel.classe">
                                         <span class="h-1.5 w-1.5 rounded-full bg-current" />
                                         {{ statutVisuel.label }}
                                     </span>
                                 </div>
-                                <p class="mt-0.5 text-sm italic text-[#475569]">{{ profil.fonction || 'Fonction non renseignée' }}</p>
+                                <p class="mt-1 text-sm text-[#78716C]">{{ profil.fonction || 'Fonction non renseignée' }}</p>
                             </div>
 
                         <div class="flex flex-wrap items-center gap-2">
@@ -998,14 +1152,13 @@ const breadcrumbs: BreadcrumbItem[] = [
                                 v-if="cvDocument?.url"
                                 :href="cvDocument.url"
                                 target="_blank"
-                                class="inline-flex h-10 items-center gap-2 rounded-lg bg-[#2563EB] px-4 text-sm font-semibold text-white shadow-sm hover:bg-[#1D4ED8]"
-                                :class="boutonFocus"
+                                :class="[boutonPrimaire, boutonFocus]"
                             >
                                 <FileText class="h-4 w-4" />
                                 Voir CV
                             </a>
                             <span v-else title="Aucun CV disponible">
-                                <button type="button" disabled class="inline-flex h-10 cursor-not-allowed items-center gap-2 rounded-lg bg-[#2563EB] px-4 text-sm font-semibold text-white opacity-50">
+                                <button type="button" disabled :class="[boutonPrimaire, 'cursor-not-allowed opacity-45']">
                                     <FileText class="h-4 w-4" />
                                     Voir CV
                                 </button>
@@ -1013,26 +1166,23 @@ const breadcrumbs: BreadcrumbItem[] = [
                             <a
                                 v-if="contactHref"
                                 :href="contactHref"
-                                class="inline-flex h-10 items-center gap-2 rounded-lg border border-[#E2E8F0] bg-white px-4 text-sm font-semibold text-slate-800 shadow-sm hover:bg-slate-50"
-                                :class="boutonFocus"
+                                :class="[boutonSecondaire, boutonFocus]"
                             >
                                 <Mail class="h-4 w-4" />
                                 Contacter
                             </a>
-                            <button v-else type="button" disabled class="inline-flex h-10 cursor-not-allowed items-center gap-2 rounded-lg border border-[#E2E8F0] px-4 text-sm font-semibold text-slate-400 opacity-50">
+                            <button v-else type="button" disabled :class="[boutonSecondaire, 'cursor-not-allowed opacity-45']">
                                 <Mail class="h-4 w-4" />
                                 Contacter
                             </button>
                             <Link
                                 v-if="peutGerer"
                                 :href="`/profils/${profil.id}/edit`"
-                                class="inline-flex h-10 items-center rounded-lg border border-[#E2E8F0] bg-white px-4 text-sm font-semibold text-slate-800 shadow-sm hover:bg-slate-50"
-                                :class="boutonFocus"
+                                :class="[boutonSecondaire, boutonFocus]"
                             >Modifier</Link>
-                            <DropdownMenu v-if="peutGerer && profil.statut === 'actif'">
+                            <DropdownMenu v-if="peutGererMouvements && profil.statut === 'actif'">
                                 <DropdownMenuTrigger
-                                    class="inline-flex h-10 items-center gap-2 rounded-lg border border-[#E2E8F0] bg-white px-4 text-sm font-semibold text-slate-800 shadow-sm hover:bg-slate-50"
-                                    :class="boutonFocus"
+                                    :class="[boutonSecondaire, boutonFocus]"
                                 >
                                     Actions
                                     <ChevronDown class="h-4 w-4" />
@@ -1048,29 +1198,29 @@ const breadcrumbs: BreadcrumbItem[] = [
                         </div>
                     </div>
 
-                    <dl class="mt-5 flex flex-wrap gap-2 border-t border-[#F1F5F9] pt-4">
-                        <div v-for="fait in faitsIdentite" :key="fait.label" class="flex min-w-[9.5rem] max-w-full items-center gap-2.5 rounded-xl border border-[#EEF2F7] bg-[#F8FAFC] py-2 pl-2 pr-4">
-                            <span class="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-white text-[#64748B] shadow-sm">
+                    <dl class="mt-6 flex flex-wrap gap-2 border-t border-[#F5F2F0] pt-5">
+                        <div v-for="fait in faitsIdentite" :key="fait.label" class="fiche-chip flex min-w-[9.5rem] max-w-full items-center gap-2.5 rounded-2xl border border-[#F0EBE8] bg-[#FAFAF9] py-2 pl-2 pr-4">
+                            <span class="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-white text-[#9F1239] shadow-sm ring-1 ring-[#FECDD3]/50">
                                 <component :is="fait.icone" class="h-4 w-4" />
                             </span>
                             <div class="min-w-0">
-                                <dt class="text-[11px] font-medium uppercase tracking-wide text-[#64748B]">{{ fait.label }}</dt>
-                                <dd class="truncate text-sm font-semibold text-[#0F172A]" :title="fait.valeur">{{ fait.valeur }}</dd>
+                                <dt class="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#A8A29E]">{{ fait.label }}</dt>
+                                <dd class="truncate text-sm font-semibold text-[#1C1917]" :title="fait.valeur">{{ fait.valeur }}</dd>
                             </div>
                         </div>
                     </dl>
                 </div>
             </section>
 
-            <nav class="flex gap-2 overflow-x-auto pb-1" aria-label="Rubriques du dossier">
+            <nav class="fiche-tabs flex gap-2 overflow-x-auto pb-1" aria-label="Rubriques du dossier">
                 <button
                     v-for="etape in onglets"
                     :key="etape.key"
                     type="button"
-                    class="inline-flex shrink-0 items-center gap-2 rounded-lg border px-3.5 py-2 text-sm font-medium shadow-sm transition-colors"
+                    class="inline-flex shrink-0 items-center gap-2 rounded-full border px-4 py-2 text-sm font-medium transition-all"
                     :class="[boutonFocus, onglet === etape.key
-                        ? 'border-[#DC2626] bg-[#DC2626] font-semibold text-white'
-                        : 'border-[#E2E8F0] bg-white text-[#0F172A] hover:bg-[#F8FAFC]']"
+                        ? 'border-[#9F1239] bg-[#9F1239] font-semibold text-white shadow-[0_8px_20px_rgba(159,18,57,0.25)]'
+                        : 'border-[#E7E5E4] bg-white/90 text-[#1C1917] hover:border-[#FECDD3] hover:bg-[#FFF7F8]']"
                     @click="onglet = etape.key"
                 >
                     <component :is="icones[etape.key] ?? Home" class="h-4 w-4" />
@@ -1082,23 +1232,23 @@ const breadcrumbs: BreadcrumbItem[] = [
                 <section :class="carte">
                     <div class="flex flex-col gap-5 lg:flex-row">
                         <div class="grid flex-1 grid-cols-1 gap-3 sm:grid-cols-2">
-                            <article v-for="info in infosCles" :key="info.label" class="flex items-center gap-3 rounded-xl border border-[#E2E8F0] p-3">
-                                <span class="grid h-10 w-10 shrink-0 place-items-center rounded-xl" :class="info.ton">
+                            <article v-for="info in infosCles" :key="info.label" class="flex items-center gap-3 rounded-2xl border border-[#F0EBE8] bg-[#FAFAF9] p-3.5">
+                                <span class="grid h-11 w-11 shrink-0 place-items-center rounded-2xl" :class="info.ton">
                                     <component :is="info.icone" class="h-5 w-5" />
                                 </span>
                                 <div class="min-w-0">
-                                    <p class="text-xs text-[#64748B]">{{ info.label }}</p>
-                                    <p v-if="info.valeur && info.valeur !== '—'" class="text-sm font-bold leading-5 break-words text-[#0F172A]">{{ info.valeur }}</p>
-                                    <p v-else class="text-sm italic text-[#94A3B8]">Non renseigné</p>
+                                    <p class="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#A8A29E]">{{ info.label }}</p>
+                                    <p v-if="info.valeur && info.valeur !== '—'" class="mt-0.5 text-sm font-bold leading-5 break-words text-[#1C1917]">{{ info.valeur }}</p>
+                                    <p v-else class="mt-0.5 text-sm italic text-[#A8A29E]">Non renseigné</p>
                                 </div>
                             </article>
                         </div>
-                        <div class="rounded-xl bg-[#F8FAFC] p-4 lg:w-[34%]">
-                            <h2 class="flex items-center gap-2 text-sm font-bold text-[#0F172A]">
-                                <ScrollText class="h-4 w-4 text-[#DC2626]" />
+                        <div class="rounded-2xl border border-[#FECDD3]/60 bg-gradient-to-br from-[#FFF1F2] to-white p-5 lg:w-[34%]">
+                            <h2 class="flex items-center gap-2 text-sm font-bold text-[#1C1917]">
+                                <ScrollText class="h-4 w-4 text-[#9F1239]" />
                                 Résumé du parcours
                             </h2>
-                            <p class="mt-2 text-sm leading-6 text-slate-700">{{ resumeParcours }}</p>
+                            <p class="mt-3 text-sm leading-7 text-[#57534E]">{{ resumeParcours }}</p>
                         </div>
                     </div>
                 </section>
@@ -1107,7 +1257,7 @@ const breadcrumbs: BreadcrumbItem[] = [
                     <section :class="carteRangee">
                         <div :class="enteteCarte">
                             <h2 class="flex items-center gap-2 text-base font-bold text-[var(--fiche-ink)]">
-                                <span class="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-[#EFF6FF] text-[#2563EB]"><Briefcase class="h-4 w-4" /></span>
+                                <span :class="iconeCarte"><Briefcase class="h-4 w-4" /></span>
                                 Parcours professionnel
                             </h2>
                             <button type="button" :class="lienVoirTout" @click="onglet = 'parcours'">Voir tout <ChevronRight class="h-4 w-4" /></button>
@@ -1116,8 +1266,8 @@ const breadcrumbs: BreadcrumbItem[] = [
                         <ol v-else class="flex flex-1 flex-col">
                             <li v-for="(etape, index) in etapesParcours" :key="etape.id" class="relative flex min-h-0 flex-1 gap-3">
                                 <div class="relative flex w-8 shrink-0 justify-center">
-                                    <span v-if="index < etapesParcours.length - 1" class="absolute top-8 bottom-0 w-px bg-slate-200" />
-                                    <span class="relative z-10 flex h-8 w-8 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-500">
+                                    <span v-if="index < etapesParcours.length - 1" class="absolute top-8 bottom-0 w-px bg-[#FECDD3]" />
+                                    <span class="relative z-10 flex h-8 w-8 items-center justify-center rounded-full border border-[#FECDD3] bg-[#FFF1F2] text-[#9F1239]">
                                         <Briefcase class="h-3.5 w-3.5" />
                                     </span>
                                 </div>
@@ -1138,7 +1288,7 @@ const breadcrumbs: BreadcrumbItem[] = [
                     <section v-if="voitEvaluation" :class="carteRangee">
                         <div :class="enteteCarte">
                             <h2 class="flex items-center gap-2 text-base font-bold text-[var(--fiche-ink)]">
-                                <span class="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-[#EFF6FF] text-[#2563EB]"><Star class="h-4 w-4" /></span>
+                                <span :class="iconeCarte"><Star class="h-4 w-4" /></span>
                                 Évaluations
                             </h2>
                             <button type="button" :class="lienVoirTout" @click="onglet = 'evaluation'">Voir tout <ChevronRight class="h-4 w-4" /></button>
@@ -1152,8 +1302,13 @@ const breadcrumbs: BreadcrumbItem[] = [
                             <button type="button" class="inline-flex h-9 items-center rounded-lg bg-[var(--fiche-accent)] px-3 text-sm font-semibold text-white hover:bg-blue-700" :class="boutonFocus" @click="onglet = 'evaluation'">Ajouter une évaluation</button>
                         </div>
                         <div v-else class="space-y-3 text-sm">
-                            <p v-if="evaluationRecente.annee" class="text-right text-xs font-medium text-[var(--fiche-muted)]">Année : {{ evaluationRecente.annee }}</p>
-                            <p v-if="evaluationRecente.position_9box_actuelle" class="text-lg font-bold text-[var(--fiche-ink)]">{{ evaluationRecente.position_9box_actuelle }}</p>
+                            <div class="flex items-start justify-between gap-3">
+                                <div>
+                                    <p v-if="evaluationRecente.note_finale" class="text-3xl font-bold leading-none text-[var(--fiche-ink)]">{{ evaluationRecente.note_finale }}</p>
+                                    <p v-if="evaluationRecente.positionnement || evaluationRecente.position_9box_actuelle" class="mt-1 text-sm font-semibold text-[#475569]">{{ evaluationRecente.positionnement || evaluationRecente.position_9box_actuelle }}</p>
+                                </div>
+                                <p v-if="evaluationRecente.annee" class="text-right text-xs font-medium text-[var(--fiche-muted)]">Année : {{ evaluationRecente.annee }}</p>
+                            </div>
                             <p v-if="evaluationRecente.commentaire" class="rounded-xl bg-blue-50 p-3 text-sm italic leading-6 text-slate-700">{{ evaluationRecente.commentaire }}</p>
                             <p v-if="evaluationRecente.forces" class="text-sm text-slate-700"><span class="text-[var(--fiche-muted)]">Forces. </span>{{ evaluationRecente.forces }}</p>
                         </div>
@@ -1162,7 +1317,7 @@ const breadcrumbs: BreadcrumbItem[] = [
                     <section v-if="voitRemuneration" :class="carteRangee">
                         <div :class="enteteCarte">
                             <h2 class="flex items-center gap-2 text-base font-bold leading-5 text-[var(--fiche-ink)]">
-                                <span class="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-[#EFF6FF] text-[#2563EB]"><Wallet class="h-4 w-4" /></span>
+                                <span :class="iconeCarte"><Wallet class="h-4 w-4" /></span>
                                 Rémunérations et avantages
                             </h2>
                             <button type="button" :class="lienVoirTout" @click="onglet = 'remuneration'">Voir tout <ChevronRight class="h-4 w-4" /></button>
@@ -1213,7 +1368,7 @@ const breadcrumbs: BreadcrumbItem[] = [
                     <section :class="carteRangee">
                         <div :class="enteteCarte">
                             <h2 class="flex items-center gap-2 text-base font-bold text-[var(--fiche-ink)]">
-                                <span class="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-[#EFF6FF] text-[#2563EB]"><GraduationCap class="h-4 w-4" /></span>
+                                <span :class="iconeCarte"><GraduationCap class="h-4 w-4" /></span>
                                 Formation
                             </h2>
                             <button type="button" :class="lienVoirTout" @click="onglet = 'formation'">Voir tout <ChevronRight class="h-4 w-4" /></button>
@@ -1235,63 +1390,150 @@ const breadcrumbs: BreadcrumbItem[] = [
                     <section :class="carteRangee">
                         <div :class="enteteCarte">
                             <h2 class="flex items-center gap-2 text-base font-bold text-[var(--fiche-ink)]">
-                                <span class="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-[#EFF6FF] text-[#2563EB]"><Building2 class="h-4 w-4" /></span>
+                                <span :class="iconeCarte"><Building2 class="h-4 w-4" /></span>
                                 Historique des mobilités
                             </h2>
                         </div>
                         <p v-if="tableauMobilites.length === 0" class="text-sm text-[var(--fiche-muted)]">Aucune mobilité enregistrée.</p>
-                        <table v-else class="w-full text-left text-sm">
+                        <div v-else class="overflow-x-auto"><table class="w-full min-w-[640px] text-left text-sm">
                             <thead>
-                                <tr class="text-[13px] font-bold text-[var(--fiche-ink)]">
-                                    <th class="pb-2 font-bold">Date</th>
-                                    <th class="pb-2 font-bold">Ancienne affectation</th>
-                                    <th class="pb-2 font-bold">Nouvelle affectation</th>
+                                <tr class="text-[12px] font-semibold uppercase tracking-[0.08em] text-[#A8A29E]">
+                                    <th class="pb-2.5 font-semibold">Date</th>
+                                    <th class="pb-2.5 font-semibold">Ancienne affectation</th>
+                                    <th class="pb-2.5 font-semibold">Nouvelle affectation</th>
                                 </tr>
                             </thead>
                             <tbody>
-                                <tr v-for="ligne in tableauMobilites" :key="ligne.id" class="border-t border-[var(--fiche-border)] text-slate-700">
-                                    <td class="py-2.5 pr-2 text-[13px] text-[#475569]">{{ ligne.date }}</td>
+                                <tr v-for="ligne in tableauMobilites" :key="ligne.id" class="border-t border-[#F0EBE8] text-[#44403C]">
+                                    <td class="py-2.5 pr-2 text-[13px] text-[#78716C]">{{ ligne.date }}</td>
                                     <td class="py-2.5 pr-2">{{ ligne.avant }}</td>
-                                    <td class="py-2.5">{{ ligne.apres }}</td>
+                                    <td class="py-2.5 font-medium text-[#1C1917]">{{ ligne.apres }}</td>
                                 </tr>
                             </tbody>
-                        </table>
+                        </table></div>
                     </section>
                     <section :class="carteRangee">
                         <div :class="enteteCarte">
                             <h2 class="flex items-center gap-2 text-base font-bold text-[var(--fiche-ink)]">
-                                <span class="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-[#EFF6FF] text-[#2563EB]"><Files class="h-4 w-4" /></span>
+                                <span :class="iconeCarte"><Files class="h-4 w-4" /></span>
                                 Documents associés
                             </h2>
-                            <button
-                                v-if="documents.length > 0"
-                                type="button"
-                                :class="lienVoirTout"
-                                :disabled="documents.length <= 3"
-                                @click="documents.length > 3 && (documentsEtendus = !documentsEtendus)"
-                            >
-                                {{ documentsEtendus && documents.length > 3 ? 'Réduire' : 'Voir tout' }}
-                                <ChevronRight class="h-4 w-4" />
-                            </button>
+                            <div class="flex items-center gap-2">
+                                <button
+                                    v-if="peutDeclarerDocuments && !saisieDocumentAdministratif"
+                                    type="button"
+                                    class="inline-flex h-8 items-center rounded-full bg-[#9F1239] px-3 text-[13px] font-semibold text-white hover:bg-[#881337]"
+                                    @click="ouvrirDeclarationDocument"
+                                >
+                                    Déclarer un document
+                                </button>
+                                <button
+                                    v-if="documents.length > 0"
+                                    type="button"
+                                    :class="lienVoirTout"
+                                    :disabled="documents.length <= 3"
+                                    @click="documents.length > 3 && (documentsEtendus = !documentsEtendus)"
+                                >
+                                    {{ documentsEtendus && documents.length > 3 ? 'Réduire' : 'Voir tout' }}
+                                    <ChevronRight class="h-4 w-4" />
+                                </button>
+                            </div>
                         </div>
+                        <form
+                            v-if="saisieDocumentAdministratif"
+                            class="mb-4 rounded-xl border border-slate-200 bg-slate-50 p-4"
+                            @submit.prevent="enregistrerDocumentAdministratif"
+                        >
+                            <p class="text-sm font-semibold text-slate-900">Déclarer un document administratif</p>
+                            <p class="mt-0.5 text-[13px] text-slate-600">
+                                {{
+                                    peutValiderDocumentsDrh
+                                        ? 'En tant que DRH, le document sera validé immédiatement.'
+                                        : peutValiderDocumentsRh
+                                            ? 'Le dépôt RH sera soumis à validation du DRH.'
+                                            : peutGerer
+                                                ? 'Document enregistré hors circuit de validation RH.'
+                                                : 'Le document sera soumis à validation RH.'
+                                }}
+                            </p>
+                            <div class="mt-3 grid gap-3 sm:grid-cols-2">
+                                <label class="block text-[13px] text-slate-700">
+                                    Type
+                                    <select v-model="documentAdministratifForm.type" class="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm">
+                                        <option v-for="(label, cle) in typesDocumentsAdministratifs" :key="cle" :value="cle">{{ label }}</option>
+                                    </select>
+                                </label>
+                                <label class="block text-[13px] text-slate-700">
+                                    Libellé (optionnel)
+                                    <input v-model="documentAdministratifForm.libelle" type="text" class="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm" placeholder="Ex. CNI recto-verso" />
+                                </label>
+                                <label class="block text-[13px] text-slate-700 sm:col-span-2">
+                                    Fichier (PDF, JPG, PNG — 5 Mo max)
+                                    <input
+                                        type="file"
+                                        accept=".pdf,.jpg,.jpeg,.png"
+                                        class="mt-1 block w-full text-sm"
+                                        @change="documentAdministratifForm.fichier = (($event.target as HTMLInputElement).files?.[0] ?? null)"
+                                    />
+                                    <span v-if="documentAdministratifForm.errors.fichier" class="mt-1 block text-xs text-red-600">{{ documentAdministratifForm.errors.fichier }}</span>
+                                    <span v-if="documentAdministratifForm.errors.type" class="mt-1 block text-xs text-red-600">{{ documentAdministratifForm.errors.type }}</span>
+                                </label>
+                            </div>
+                            <div class="mt-3 flex justify-end gap-2">
+                                <button type="button" class="rounded-lg px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-100" @click="saisieDocumentAdministratif = false">Annuler</button>
+                                <button
+                                    type="submit"
+                                    class="rounded-lg bg-[var(--fiche-accent)] px-3 py-1.5 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
+                                    :disabled="documentAdministratifForm.processing"
+                                >
+                                    Envoyer
+                                </button>
+                            </div>
+                        </form>
                         <p v-if="documents.length === 0" class="text-sm text-[var(--fiche-muted)]">Aucun document déposé.</p>
-                        <ul v-else class="space-y-1">
-                            <li v-for="document in documentsVisibles" :key="document.id" class="flex items-center gap-2">
+                        <ul v-else class="space-y-2">
+                            <li v-for="document in documentsVisibles" :key="document.id" class="flex items-center gap-2 rounded-2xl border border-[#F0EBE8] bg-[#FAFAF9] px-2.5 py-1.5">
                                 <component
                                     :is="document.url ? 'a' : 'div'"
                                     v-bind="document.url ? { href: document.url, target: '_blank' } : {}"
-                                    class="flex min-w-0 flex-1 items-center gap-3 rounded-md py-2 hover:bg-slate-50"
+                                    class="flex min-w-0 flex-1 items-center gap-3 rounded-xl py-1.5 hover:bg-white"
                                     :class="document.url ? boutonFocus : ''"
-                                    :title="document.nom"
+                                    :title="document.motifRefus ? `${document.nom} — ${document.motifRefus}` : document.nom"
                                 >
                                     <svg viewBox="0 0 28 32" class="h-8 w-7 shrink-0" aria-hidden="true">
                                         <path d="M6 1h11l7 7v22a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V3a2 2 0 0 1 2-2z" :fill="document.badge === 'PDF' ? '#e11d48' : '#2563EB'" />
                                         <path d="M17 1v7h7" fill="#ffffff" fill-opacity="0.35" />
                                         <text x="14" y="23" text-anchor="middle" fill="#ffffff" font-size="7" font-weight="700">{{ document.badge }}</text>
                                     </svg>
-                                    <span class="min-w-0 flex-1 truncate text-sm text-slate-800">{{ document.nom }}</span>
+                                    <span class="min-w-0 flex-1">
+                                        <span class="block truncate text-sm text-slate-800">{{ document.nom }}</span>
+                                        <span v-if="document.motifRefus" class="block truncate text-[12px] text-red-600">{{ document.motifRefus }}</span>
+                                    </span>
+                                    <span
+                                        v-if="document.statutLabel"
+                                        class="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold"
+                                        :class="classeStatutDocument(document.statut)"
+                                    >
+                                        {{ document.statutLabel }}
+                                    </span>
                                     <span v-if="document.date !== '—'" class="shrink-0 text-[13px] text-[#475569]">{{ document.date }}</span>
                                 </component>
+                                <button
+                                    v-if="document.peutValider && document.annexeId"
+                                    type="button"
+                                    class="shrink-0 text-[13px] font-medium text-emerald-700 hover:underline"
+                                    @click="validerDocumentAnnexe(document.annexeId)"
+                                >
+                                    Valider
+                                </button>
+                                <button
+                                    v-if="document.peutValider && document.annexeId"
+                                    type="button"
+                                    class="shrink-0 text-[13px] font-medium text-red-700 hover:underline"
+                                    @click="refuserDocumentAnnexe(document.annexeId)"
+                                >
+                                    Refuser
+                                </button>
                                 <button
                                     v-if="peutGerer && document.annexeId"
                                     type="button"
@@ -1299,6 +1541,14 @@ const breadcrumbs: BreadcrumbItem[] = [
                                     @click="definirCommeCv(document.annexeId)"
                                 >
                                     {{ document.annexeId === profil.cv_document_id ? 'Retirer comme CV' : 'Définir comme CV' }}
+                                </button>
+                                <button
+                                    v-if="document.peutRetirer && document.annexeId"
+                                    type="button"
+                                    class="shrink-0 text-[13px] font-medium text-slate-500 hover:underline"
+                                    @click="retirerDocumentAdministratif(document.annexeId)"
+                                >
+                                    Retirer
                                 </button>
                             </li>
                         </ul>
@@ -1331,7 +1581,7 @@ const breadcrumbs: BreadcrumbItem[] = [
                 <section v-if="historiqueParcours.length > 0" class="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
                     <h2 class="flex items-center gap-2 text-sm font-semibold text-slate-950">
                         <History class="h-4 w-4 text-[var(--fiche-accent)]" />
-                        Historique des mouvements
+                        {{ (profil.parcours?.length ?? 0) > 0 ? 'Parcours' : 'Historique des mouvements' }}
                     </h2>
                     <ol class="mt-5 space-y-5">
                         <li v-for="(etape, index) in historiqueParcours" :key="etape.id" class="relative flex gap-3">
@@ -1480,18 +1730,33 @@ const breadcrumbs: BreadcrumbItem[] = [
                             </tr>
                         </thead>
                         <tbody>
-                            <tr v-for="ligne in profil.remunerations" :key="ligne.id" class="border-b border-slate-100 text-slate-800">
-                                <td class="py-3 pr-4">{{ formatDate(ligne.date_effet) }}</td>
-                                <td class="py-3 pr-4">{{ montant(ligne.ancien_brut) }}</td>
-                                <td class="py-3 pr-4">{{ montant(ligne.nouveau_brut) }}</td>
-                                <td class="py-3 pr-4">{{ montant(ligne.ancien_net) }}</td>
-                                <td class="py-3 pr-4">{{ montant(ligne.nouveau_net) }}</td>
-                                <td class="py-3 pr-4">
-                                    {{ ligne.motif_label }}
-                                    <p v-if="ligne.commentaire" class="text-[13px] text-slate-600">{{ ligne.commentaire }}</p>
-                                    <p v-if="ligne.piece_nom" class="text-[13px] text-slate-600">{{ ligne.piece_nom }}</p>
-                                </td>
-                            </tr>
+                            <template v-for="ligne in profil.remunerations" :key="ligne.id">
+                                <tr class="border-b border-slate-100 text-slate-800">
+                                    <td class="py-3 pr-4">{{ formatDate(ligne.date_effet) }}</td>
+                                    <td class="py-3 pr-4">{{ montant(ligne.ancien_brut) }}</td>
+                                    <td class="py-3 pr-4">{{ montant(ligne.nouveau_brut) }}</td>
+                                    <td class="py-3 pr-4">{{ montant(ligne.ancien_net) }}</td>
+                                    <td class="py-3 pr-4">{{ montant(ligne.nouveau_net) }}</td>
+                                    <td class="py-3 pr-4">
+                                        {{ ligne.motif_label }}
+                                        <p v-if="ligne.commentaire" class="text-[13px] text-slate-600">{{ ligne.commentaire }}</p>
+                                        <p v-if="ligne.piece_nom" class="text-[13px] text-slate-600">{{ ligne.piece_nom }}</p>
+                                    </td>
+                                </tr>
+                                <tr v-if="ligne.composantes?.length || ligne.emploi_occupe || ligne.departement" class="border-b border-slate-100">
+                                    <td colspan="6" class="pb-3 text-[13px] leading-5 text-slate-600">
+                                        <p v-if="ligne.emploi_occupe || ligne.departement || ligne.unite || ligne.qualification">
+                                            {{ [ligne.emploi_occupe, ligne.qualification, ligne.departement, ligne.unite].filter(Boolean).join(' · ') }}
+                                            <span v-if="ligne.date_integration"> · embauché le {{ formatDate(ligne.date_integration) }}</span>
+                                        </p>
+                                        <p v-if="ligne.composantes?.length" class="mt-1">
+                                            <span v-for="composante in ligne.composantes" :key="composante.libelle" class="mr-3 inline-block">
+                                                {{ composante.libelle }} {{ montant(composante.montant) }}
+                                            </span>
+                                        </p>
+                                    </td>
+                                </tr>
+                            </template>
                         </tbody>
                     </table>
                 </div>
@@ -1683,4 +1948,69 @@ const breadcrumbs: BreadcrumbItem[] = [
         </Dialog>
     </AppLayout>
 </template>
+
+<style scoped>
+.fiche-page {
+    background:
+        radial-gradient(900px 280px at 12% -8%, rgb(159 18 57 / 0.07), transparent 55%),
+        linear-gradient(180deg, #f7f4f2 0%, #f3efec 40%, #fafaf9 100%);
+    animation: fiche-page-in 0.55s ease-out both;
+}
+
+.fiche-hero {
+    animation: fiche-rise 0.65s ease-out both;
+}
+
+.fiche-title {
+    font-family: 'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, serif;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+}
+
+.fiche-tabs,
+.fiche-carte {
+    animation: fiche-rise 0.6s ease-out 0.08s both;
+}
+
+.fiche-chip {
+    transition: transform 0.18s ease, border-color 0.18s ease, background 0.18s ease;
+}
+
+.fiche-chip:hover {
+    transform: translateY(-1px);
+    border-color: #fecdd3;
+    background: #fff7f8;
+}
+
+@keyframes fiche-page-in {
+    from {
+        opacity: 0.75;
+    }
+    to {
+        opacity: 1;
+    }
+}
+
+@keyframes fiche-rise {
+    from {
+        opacity: 0;
+        transform: translateY(10px);
+    }
+    to {
+        opacity: 1;
+        transform: none;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .fiche-page,
+    .fiche-hero,
+    .fiche-tabs,
+    .fiche-carte,
+    .fiche-chip {
+        animation: none !important;
+        transition: none !important;
+    }
+}
+</style>
 

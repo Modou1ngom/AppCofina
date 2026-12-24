@@ -159,7 +159,7 @@ const copierLien = async () => {
                 </div>
             </div>
 
-            <div class="overflow-hidden rounded-2xl border shadow-sm">
+            <div class="overflow-x-auto rounded-2xl border shadow-sm">
                 <table class="w-full text-sm">
                     <thead class="border-b bg-muted/50">
                         <tr>

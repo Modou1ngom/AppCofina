@@ -190,7 +190,7 @@ const priorityClass = (p: string) => {
 
 
 
-                    <div :class="[missionTableWrap, '!mt-0 overflow-hidden']">
+                    <div :class="[missionTableWrap, '!mt-0']">
 
                         <MissionNumeroSearch :filtre-numero="filtreNumero" />
 

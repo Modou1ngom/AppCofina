@@ -14,7 +14,6 @@ use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\DB;
 
 class StructureTableau
 {
@@ -30,26 +29,41 @@ class StructureTableau
             'departements' => fn ($query) => $query->orderBy('nom')->with('responsable:'.self::CHAMPS_PERSONNE),
         ]);
 
-        $departementsRattaches = $direction->departements->map(fn (Departement $departement) => $this->cle($departement->nom))->filter()->values()->all();
-        $profils = $this->profils(
-            $user,
-            fn (Builder $query) => $query->where(function (Builder $membres) use ($direction, $departementsRattaches) {
-                $membres->whereRaw('lower(trim(direction)) = ?', [$this->cle($direction->nom)]);
-                if ($departementsRattaches !== []) {
-                    $membres->orWhereIn(DB::raw('lower(trim(departement))'), $departementsRattaches);
-                }
-            }),
-        );
+        $agences = mb_strtoupper($direction->nom) === 'EXPLOITATION'
+            ? $this->agencesExploitation()
+            : collect();
 
-        $effectifs = $this->effectifsParDepartement($user, $direction->departements->pluck('nom'));
+        $ids = [];
+        foreach ($this->rattachementsDirection($this->profilsPourRattachement($user)) as $profilId => $cible) {
+            if ($cible === (int) $direction->id) {
+                $ids[] = (int) $profilId;
+            }
+        }
+
+        $profils = $ids === []
+            ? collect()
+            : $this->profils($user, fn (Builder $query) => $query->whereIn('id', $ids));
+
         $enfants = $direction->departements->map(fn (Departement $departement) => [
             'id' => $departement->id,
             'type' => 'Département',
             'nom' => $departement->nom,
             'href' => '/departements/'.$departement->id,
-            'effectif' => $effectifs[$this->cle($departement->nom)] ?? 0,
+            'effectif' => $this->effectifDepartement($departement, $user),
             'responsable' => $this->personne($departement->responsable, $user),
         ])->values();
+
+        if ($agences->isNotEmpty()) {
+            $effectifs = $this->effectifsAgences($agences, $user);
+            $enfants = $enfants->concat($agences->map(fn (Agence $agence) => [
+                'id' => $agence->id,
+                'type' => 'Agence',
+                'nom' => $agence->nom,
+                'href' => '/agences/'.$agence->id,
+                'effectif' => $effectifs[$agence->id] ?? 0,
+                'responsable' => $this->personne($agence->chefAgence, $user),
+            ]))->values();
+        }
 
         return $this->construire(
             [
@@ -60,13 +74,14 @@ class StructureTableau
                 'description' => $direction->description,
                 'actif' => (bool) $direction->actif,
                 'url_modifier' => '/directions/'.$direction->id.'/edit',
-                'libelle_enfants' => 'Départements',
+                'libelle_enfants' => $agences->isNotEmpty() ? 'Départements et agences' : 'Départements',
             ],
             $direction->responsable,
             $enfants,
             $profils,
             $user,
             $anneeDemandee,
+            $this->estResponsable($user, $direction->responsable_id),
         );
     }
 
@@ -75,12 +90,9 @@ class StructureTableau
      */
     public function pourDepartement(Departement $departement, User $user, int $anneeDemandee): array
     {
-        $departement->load('responsable:'.self::CHAMPS_PERSONNE, 'directionRattachee:id,nom');
+        $departement->load('responsable:'.self::CHAMPS_PERSONNE, 'directionRattachee:id,nom,responsable_id');
 
-        $profils = $this->profils(
-            $user,
-            fn (Builder $query) => $query->whereRaw('lower(trim(departement)) = ?', [$this->cle($departement->nom)]),
-        );
+        $profils = $this->profilsDepartement($departement, $user);
 
         $enfants = Service::query()
             ->where('departement_id', $departement->id)
@@ -92,7 +104,7 @@ class StructureTableau
                 'type' => 'Service',
                 'nom' => $service->nom,
                 'href' => '/services/'.$service->id,
-                'effectif' => $profils->filter(fn (Profil $profil) => $this->cle($profil->site) === $this->cle($service->nom))->count(),
+                'effectif' => $profils->filter(fn (Profil $profil) => (int) $profil->service_id === (int) $service->id || $this->cle($profil->site) === $this->cle($service->nom))->count(),
                 'responsable' => $this->personne($service->responsable, $user),
             ])->values();
 
@@ -115,6 +127,8 @@ class StructureTableau
             $profils,
             $user,
             $anneeDemandee,
+            $this->estResponsable($user, $departement->responsable_departement_id)
+                || $this->estResponsable($user, $departement->directionRattachee?->responsable_id),
         );
     }
 
@@ -129,9 +143,15 @@ class StructureTableau
         ]);
 
         $profils = $this->profils($user, function (Builder $query) use ($service) {
-            $query->whereRaw('lower(trim(site)) = ?', [$this->cle($service->nom)]);
+            $query->where(function (Builder $site) use ($service) {
+                $site->where('service_id', $service->id)
+                    ->orWhereRaw('lower(trim(site)) = ?', [$this->cle($service->nom)]);
+            });
             if ($service->departement) {
-                $query->whereRaw('lower(trim(departement)) = ?', [$this->cle($service->departement->nom)]);
+                $query->where(function (Builder $departement) use ($service) {
+                    $departement->where('departement_id', $service->departement->id)
+                        ->orWhereRaw('lower(trim(departement)) = ?', [$this->cle($service->departement->nom)]);
+                });
             }
         });
 
@@ -154,6 +174,7 @@ class StructureTableau
             $profils,
             $user,
             $anneeDemandee,
+            $this->estResponsable($user, $service->responsable_id),
         );
     }
 
@@ -167,10 +188,7 @@ class StructureTableau
             'departement:id,nom',
         ]);
 
-        $profils = $this->profils(
-            $user,
-            fn (Builder $query) => $query->whereRaw('lower(trim(site)) = ?', [$this->cle($agence->nom)]),
-        );
+        $profils = $this->profilsAgence($agence, $user);
 
         return $this->construire(
             [
@@ -191,6 +209,7 @@ class StructureTableau
             $profils,
             $user,
             $anneeDemandee,
+            $this->estResponsable($user, $agence->chef_agence_id),
         );
     }
 
@@ -241,10 +260,10 @@ class StructureTableau
      * @param  Collection<int, Profil>  $profils
      * @return array<string, mixed>
      */
-    private function construire(array $structure, ?Profil $responsable, Collection $enfants, Collection $profils, User $user, int $anneeDemandee): array
+    private function construire(array $structure, ?Profil $responsable, Collection $enfants, Collection $profils, User $user, int $anneeDemandee, bool $responsableDeLentite = false): array
     {
         $peutVoirRemuneration = StaffDossierEtapes::peutVoirRemuneration($user);
-        $peutVoirPerformance = StaffDossierEtapes::peutVoirPerformance($user);
+        $peutVoirPerformance = StaffDossierEtapes::peutVoirPerformance($user) || $responsableDeLentite;
         $ids = $profils->pluck('id');
         $remunerations = $ids->isEmpty() || ! $peutVoirRemuneration
             ? collect()
@@ -291,7 +310,12 @@ class StructureTableau
             }
         }
 
-        $hierarchie = $this->hierarchie($responsable, $presents, $user);
+        $hierarchie = $this->hierarchie(
+            $responsable,
+            $presents,
+            $user,
+            ($structure['type'] ?? '') !== 'departement',
+        );
 
         return [
             'structure' => $structure,
@@ -300,6 +324,7 @@ class StructureTableau
             'annee_precedente' => $annee - 1,
             'annees' => $anneesConnues,
             'peut_voir_salaire' => $peutVoirRemuneration,
+            'peut_voir_performance' => $peutVoirPerformance,
             'kpis' => [
                 'collaborateurs' => $presents->count(),
                 'collaborateurs_variation' => $this->variation((float) $presents->count(), (float) $precedents->count()),
@@ -353,6 +378,17 @@ class StructureTableau
         ];
     }
 
+    private function estResponsable(User $user, ?int $profilId): bool
+    {
+        if ($profilId === null) {
+            return false;
+        }
+
+        $user->profilCollaborateurAssocie();
+
+        return (int) ($user->profil?->id ?? 0) === $profilId;
+    }
+
     /**
      * Le responsable voit les collaborateurs de sa structure, dans le périmètre de sa filiale.
      *
@@ -375,7 +411,10 @@ class StructureTableau
             'fonction',
             'categorie',
             'departement',
+            'departement_id',
             'site',
+            'agence_id',
+            'service_id',
             'date_entree',
             'date_sortie',
             'statut',
@@ -582,11 +621,13 @@ class StructureTableau
 
     /**
      * Organigramme construit à partir du N+1 de chaque collaborateur.
+     * Sur un département, l'arbre reste limité aux membres : le responsable
+     * peut aussi diriger la direction, et son équipe complète appartient ailleurs.
      *
      * @param  Collection<int, Profil>  $presents
      * @return array<string, mixed>
      */
-    private function hierarchie(?Profil $responsable, Collection $presents, User $user): array
+    private function hierarchie(?Profil $responsable, Collection $presents, User $user, bool $descendreHorsStructure = true): array
     {
         $noeuds = $presents->keyBy('id')->all();
         $racineId = $responsable?->id;
@@ -608,22 +649,36 @@ class StructureTableau
             }
         }
 
-        $membres = $noeuds;
-        $frontiere = array_keys($noeuds);
-        for ($niveau = 0; $frontiere !== [] && $niveau < 15; $niveau++) {
-            $requete = Profil::query()
-                ->whereIn('n_plus_1_id', $frontiere)
-                ->whereNotIn('id', array_keys($noeuds))
-                ->where(fn (Builder $q) => $q->whereNull('statut')->orWhere('statut', 'actif'))
-                ->where(fn (Builder $q) => $q->whereNull('date_sortie')->orWhereDate('date_sortie', '>=', now()->toDateString()));
-            if (! $user->isSuperAdmin()) {
-                $user->applyFilialeScopeToQuery($requete);
+        if ($racineId !== null) {
+            foreach ($sansParent as $index => $id) {
+                $profil = $noeuds[$id] ?? null;
+                $parent = $profil?->n_plus_1_id ? (int) $profil->n_plus_1_id : null;
+                if ($profil === null || $parent === null || $parent === $profil->id || isset($noeuds[$parent]) || ! $presents->contains('id', $id)) {
+                    continue;
+                }
+                $enfants[$racineId][] = $id;
+                unset($sansParent[$index]);
             }
-            $frontiere = [];
-            foreach ($requete->get(['id', 'prenom', 'nom', 'matricule', 'fonction', 'photo_identite_chemin', 'filiale_id', 'n_plus_1_id']) as $subordonne) {
-                $noeuds[$subordonne->id] = $subordonne;
-                $enfants[(int) $subordonne->n_plus_1_id][] = $subordonne->id;
-                $frontiere[] = $subordonne->id;
+        }
+
+        $membres = $noeuds;
+        if ($descendreHorsStructure) {
+            $frontiere = array_keys($noeuds);
+            for ($niveau = 0; $frontiere !== [] && $niveau < 15; $niveau++) {
+                $requete = Profil::query()
+                    ->whereIn('n_plus_1_id', $frontiere)
+                    ->whereNotIn('id', array_keys($noeuds))
+                    ->where(fn (Builder $q) => $q->whereNull('statut')->orWhere('statut', 'actif'))
+                    ->where(fn (Builder $q) => $q->whereNull('date_sortie')->orWhereDate('date_sortie', '>=', now()->toDateString()));
+                if (! $user->isSuperAdmin()) {
+                    $user->applyFilialeScopeToQuery($requete);
+                }
+                $frontiere = [];
+                foreach ($requete->get(['id', 'prenom', 'nom', 'matricule', 'fonction', 'photo_identite_chemin', 'filiale_id', 'n_plus_1_id']) as $subordonne) {
+                    $noeuds[$subordonne->id] = $subordonne;
+                    $enfants[(int) $subordonne->n_plus_1_id][] = $subordonne->id;
+                    $frontiere[] = $subordonne->id;
+                }
             }
         }
 
@@ -668,7 +723,7 @@ class StructureTableau
         }
         usort($orphelins, fn (array $a, array $b) => [$b['equipe'], $a['nom']] <=> [$a['equipe'], $b['nom']]);
 
-        $peutDefinir = $user->isAdmin() || $user->isRh() || $user->isResponsableRh();
+        $peutDefinir = $user->peutGererProfils();
 
         return [
             'racine' => $racine,
@@ -687,30 +742,402 @@ class StructureTableau
     }
 
     /**
-     * @param  Collection<int, string>  $noms
-     * @return array<string, int>
+     * Même lieu malgré la casse, les accents ou les tirets : « BOURGUIBA » et « Bourguiba ».
      */
-    private function effectifsParDepartement(User $user, Collection $noms): array
+    public static function cleLieu(?string $valeur): string
     {
-        if ($noms->isEmpty()) {
-            return [];
+        $valeur = mb_strtolower(trim((string) $valeur));
+        $valeur = strtr($valeur, [
+            'à' => 'a', 'á' => 'a', 'â' => 'a', 'ä' => 'a', 'ã' => 'a',
+            'è' => 'e', 'é' => 'e', 'ê' => 'e', 'ë' => 'e',
+            'ì' => 'i', 'í' => 'i', 'î' => 'i', 'ï' => 'i',
+            'ò' => 'o', 'ó' => 'o', 'ô' => 'o', 'ö' => 'o', 'õ' => 'o',
+            'ù' => 'u', 'ú' => 'u', 'û' => 'u', 'ü' => 'u',
+            'ç' => 'c', 'ñ' => 'n', 'œ' => 'oe', 'æ' => 'ae',
+        ]);
+
+        return preg_replace('/[^a-z0-9]+/', '', $valeur) ?? '';
+    }
+
+    /**
+     * @return Collection<int, Agence>
+     */
+    private function agencesExploitation(): Collection
+    {
+        return Agence::query()
+            ->with('chefAgence:'.self::CHAMPS_PERSONNE)
+            ->where('actif', true)
+            ->orderBy('nom')
+            ->get()
+            ->groupBy(fn (Agence $agence) => self::cleLieu($agence->nom))
+            ->map(fn (Collection $groupe) => $groupe->sortBy(fn (Agence $agence) => sprintf(
+                '%d%d%d%05d',
+                $agence->chef_agence_id ? 0 : 1,
+                filled($agence->code_agent) ? 0 : 1,
+                $agence->departement_id ? 0 : 1,
+                $agence->id,
+            ))->first())
+            ->sortBy(fn (Agence $agence) => mb_strtolower($agence->nom))
+            ->values();
+    }
+
+    /**
+     * @param  Collection<int, Agence>  $agences
+     * @return array<int, int>
+     */
+    public function effectifsAgences(Collection $agences, User $user): array
+    {
+        $presents = [];
+        foreach ($this->profils($user, fn (Builder $query) => $query->whereNotNull('site')->where('site', '!=', '')) as $profil) {
+            if (! $this->rattache($profil, now()->year)) {
+                continue;
+            }
+            $cle = self::cleLieu($profil->site);
+            if ($cle === '') {
+                continue;
+            }
+            $presents[$cle][$profil->id] = true;
         }
 
-        $cles = $noms->map(fn (string $nom) => $this->cle($nom))->unique()->values()->all();
-        $profils = $this->profils($user, fn (Builder $query) => $query->whereIn(DB::raw('lower(trim(departement))'), $cles));
-
         $effectifs = [];
-        foreach ($profils->filter(fn (Profil $profil) => $this->rattache($profil, now()->year)) as $profil) {
-            $cle = $this->cle($profil->getRawOriginal('departement'));
-            $effectifs[$cle] = ($effectifs[$cle] ?? 0) + 1;
+        foreach ($agences as $agence) {
+            $effectifs[$agence->id] = count($presents[self::cleLieu($agence->nom)] ?? []);
         }
 
         return $effectifs;
     }
 
+    /**
+     * @return Collection<int, Profil>
+     */
+    private function profilsAgence(Agence $agence, User $user): Collection
+    {
+        $cle = self::cleLieu($agence->nom);
+
+        return $this->profils($user, fn (Builder $query) => $query->whereNotNull('site')->where('site', '!=', ''))
+            ->filter(fn (Profil $profil) => (int) $profil->agence_id === (int) $agence->id || self::cleLieu($profil->site) === $cle)
+            ->unique('id')
+            ->values();
+    }
+
+    /**
+     * Direction de chaque collaborateur : département, équipe, métier, puis agence.
+     * La valeur 0 désigne la Direction Générale. Un identifiant absent reste sans direction.
+     *
+     * @param  iterable<int, Profil>  $profils
+     * @return array<int, int>
+     */
+    public function rattachementsDirection(iterable $profils): array
+    {
+        $cle = fn (?string $valeur) => $this->cle($valeur);
+        $directions = Direction::query()->orderBy('nom')->get(['id', 'nom', 'responsable_id'])->keyBy(fn (Direction $direction) => $cle($direction->nom));
+        $directionsParId = $directions->keyBy('id');
+        $directionsParResponsable = $directions
+            ->filter(fn (Direction $direction) => $direction->responsable_id)
+            ->keyBy(fn (Direction $direction) => (int) $direction->responsable_id);
+        $directeurGeneralId = (int) (DirecteurGeneral::profil()?->id ?? 0);
+        $departements = Departement::query()->orderBy('nom')->get(['id', 'nom', 'direction_id', 'responsable_departement_id']);
+        $departementsParNom = $departements->keyBy(fn (Departement $departement) => $cle($departement->nom));
+        $departementsParResponsable = $departements
+            ->filter(fn (Departement $departement) => $departement->responsable_departement_id)
+            ->groupBy(fn (Departement $departement) => (int) $departement->responsable_departement_id);
+        $nPlus1 = Profil::query()->pluck('n_plus_1_id', 'id');
+        $clesAgences = Agence::query()
+            ->where('actif', true)
+            ->pluck('nom')
+            ->map(fn (?string $nom) => self::cleLieu($nom))
+            ->filter()
+            ->unique()
+            ->flip();
+        $exploitation = $directions->get('exploitation');
+
+        $rattachements = [];
+        foreach ($profils as $profil) {
+            $departement = $this->departementDuCollaborateur(
+                $profil,
+                $departements,
+                $departementsParNom,
+                $departementsParResponsable,
+                $nPlus1,
+                $cle,
+            );
+            if ($departement !== null) {
+                $rattachements[(int) $profil->id] = $departement->direction_id && $directionsParId->has($departement->direction_id)
+                    ? (int) $departement->direction_id
+                    : 0;
+
+                continue;
+            }
+
+            $parHierarchie = $this->directionParHierarchie(
+                $profil,
+                $directionsParResponsable,
+                $nPlus1,
+                $directeurGeneralId,
+            );
+            if ($parHierarchie !== null) {
+                $rattachements[(int) $profil->id] = $parHierarchie;
+
+                continue;
+            }
+
+            $direction = $cle($profil->direction);
+            $nomDepartement = $cle($profil->getRawOriginal('departement'));
+            $trouvee = $directions->get($direction) ?? $directions->get($nomDepartement);
+            if ($trouvee === null && $exploitation !== null && isset($clesAgences[self::cleLieu($profil->site)])) {
+                $trouvee = $exploitation;
+            }
+            if ($trouvee !== null) {
+                $rattachements[(int) $profil->id] = (int) $trouvee->id;
+            }
+        }
+
+        return $rattachements;
+    }
+
+    /**
+     * @return Collection<int, Profil>
+     */
+    private function profilsPourRattachement(User $user): Collection
+    {
+        $query = Profil::query();
+        if (! $user->isSuperAdmin()) {
+            $user->applyFilialeScopeToQuery($query);
+        }
+
+        return $query->get(['id', 'direction', 'direction_id', 'departement', 'departement_id', 'site', 'agence_id', 'service_id', 'fonction', 'poste_rec', 'n_plus_1_id']);
+    }
+
+    /**
+     * @param  Collection<int, Departement>  $departements
+     * @param  Collection<string, Departement>  $departementsParNom
+     * @param  Collection<int, Collection<int, Departement>>  $departementsParResponsable
+     * @param  Collection<int, int|null>  $nPlus1
+     * @param  callable(?string): string  $cle
+     */
+    private function departementDuCollaborateur(
+        Profil $profil,
+        Collection $departements,
+        Collection $departementsParNom,
+        Collection $departementsParResponsable,
+        Collection $nPlus1,
+        callable $cle,
+    ): ?Departement {
+        if ($profil->departement_id) {
+            $parCle = $departements->firstWhere('id', (int) $profil->departement_id);
+            if ($parCle !== null) {
+                return $parCle;
+            }
+        }
+
+        $nom = $cle($profil->getRawOriginal('departement'));
+        if ($nom !== '' && $departementsParNom->has($nom)) {
+            return $departementsParNom->get($nom);
+        }
+
+        $courant = (int) $profil->id;
+        $vus = [];
+        for ($niveau = 0; $courant > 0 && $niveau < 15; $niveau++) {
+            if (isset($vus[$courant])) {
+                break;
+            }
+            $vus[$courant] = true;
+            $trouves = $departementsParResponsable->get($courant) ?? $departementsParResponsable->get((string) $courant);
+            if ($trouves !== null && $trouves->isNotEmpty()) {
+                return $trouves->sortBy('nom')->first();
+            }
+            $courant = (int) ($nPlus1[$courant] ?? $nPlus1[(string) $courant] ?? 0);
+        }
+
+        $fonction = $cle($profil->fonction).' '.$cle($profil->poste_rec);
+        foreach ($departements as $departement) {
+            foreach ($this->indicesMetier($departement) as $indice) {
+                if (str_contains($fonction, $indice)) {
+                    return $departement;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Responsable de direction le plus proche, sinon la Direction Générale.
+     * Le siège est aussi un site d'agence : ce rattachement passe avant le site.
+     *
+     * @param  Collection<int, Direction>  $directionsParResponsable
+     * @param  Collection<int, int|null>  $nPlus1
+     */
+    private function directionParHierarchie(
+        Profil $profil,
+        Collection $directionsParResponsable,
+        Collection $nPlus1,
+        int $directeurGeneralId,
+    ): ?int {
+        $courant = (int) $profil->id;
+        $vus = [];
+        for ($niveau = 0; $courant > 0 && $niveau < 15; $niveau++) {
+            if (isset($vus[$courant])) {
+                break;
+            }
+            $vus[$courant] = true;
+            $direction = $directionsParResponsable->get($courant) ?? $directionsParResponsable->get((string) $courant);
+            if ($direction !== null) {
+                return (int) $direction->id;
+            }
+            if ($directeurGeneralId > 0 && $courant === $directeurGeneralId) {
+                return 0;
+            }
+            $courant = (int) ($nPlus1[$courant] ?? $nPlus1[(string) $courant] ?? 0);
+        }
+
+        return null;
+    }
+
+    /**
+     * Département de rattachement, même si la fiche n'a pas de département.
+     */
+    public function departementDuProfil(Profil $profil): ?Departement
+    {
+        $carte = $this->departementsParProfil(collect([$profil]));
+
+        return $carte[(int) $profil->id] ?? null;
+    }
+
+    /**
+     * Collaborateurs actifs du même département que le demandeur.
+     *
+     * @return list<int>
+     */
+    public function idsActifsDuMemeDepartement(Profil $profil): array
+    {
+        $cible = $this->departementDuProfil($profil);
+        if ($cible === null) {
+            return [];
+        }
+
+        $actifs = Profil::query()
+            ->where('statut', 'actif')
+            ->get(['id', 'departement', 'departement_id', 'fonction', 'poste_rec', 'n_plus_1_id']);
+        $ids = [];
+        foreach ($this->departementsParProfil($actifs) as $id => $departement) {
+            if ((int) $departement->id === (int) $cible->id) {
+                $ids[] = (int) $id;
+            }
+        }
+
+        return $ids;
+    }
+
+    /**
+     * @param  Collection<int, Profil>  $profils
+     * @return array<int, Departement>
+     */
+    private function departementsParProfil(Collection $profils): array
+    {
+        $cle = fn (?string $valeur) => $this->cle($valeur);
+        $departements = Departement::query()->orderBy('nom')->get(['id', 'nom', 'direction_id', 'responsable_departement_id']);
+        $departementsParNom = $departements->keyBy(fn (Departement $item) => $cle($item->nom));
+        $departementsParResponsable = $departements
+            ->filter(fn (Departement $item) => $item->responsable_departement_id)
+            ->groupBy(fn (Departement $item) => (int) $item->responsable_departement_id);
+        $nPlus1 = Profil::query()->pluck('n_plus_1_id', 'id');
+        $manquants = $profils->filter(fn (Profil $profil) => ! array_key_exists('n_plus_1_id', $profil->getAttributes())
+            || ! array_key_exists('fonction', $profil->getAttributes())
+            || ! array_key_exists('departement_id', $profil->getAttributes()));
+        if ($manquants->isNotEmpty()) {
+            $complets = Profil::query()
+                ->whereIn('id', $manquants->pluck('id'))
+                ->get(['id', 'departement', 'departement_id', 'fonction', 'poste_rec', 'n_plus_1_id'])
+                ->keyBy('id');
+            $profils = $profils->map(fn (Profil $profil) => $complets->get($profil->id) ?? $profil);
+        }
+
+        $carte = [];
+        foreach ($profils as $profil) {
+            $trouve = $this->departementDuCollaborateur(
+                $profil,
+                $departements,
+                $departementsParNom,
+                $departementsParResponsable,
+                $nPlus1,
+                $cle,
+            );
+            if ($trouve !== null) {
+                $carte[(int) $profil->id] = $trouve;
+            }
+        }
+
+        return $carte;
+    }
+
+    /**
+     * Collaborateurs encore en poste, chacun compté dans son seul département.
+     */
+    public function effectifDepartement(Departement $departement, User $user): int
+    {
+        $departement->loadMissing('responsable:'.self::CHAMPS_PERSONNE);
+
+        return $this->profilsDepartement($departement, $user)
+            ->filter(fn (Profil $profil) => $this->rattache($profil, now()->year))
+            ->count();
+    }
+
+    /**
+     * Fiches du département : chaque collaborateur n'appartient qu'au département le plus proche.
+     * Le champ département, le responsable et son équipe, puis le métier reconnu.
+     *
+     * @return Collection<int, Profil>
+     */
+    private function profilsDepartement(Departement $departement, User $user): Collection
+    {
+        $cle = fn (?string $valeur) => $this->cle($valeur);
+        $departements = Departement::query()->orderBy('nom')->get(['id', 'nom', 'direction_id', 'responsable_departement_id']);
+        $departementsParNom = $departements->keyBy(fn (Departement $item) => $cle($item->nom));
+        $departementsParResponsable = $departements
+            ->filter(fn (Departement $item) => $item->responsable_departement_id)
+            ->groupBy(fn (Departement $item) => (int) $item->responsable_departement_id);
+        $nPlus1 = Profil::query()->pluck('n_plus_1_id', 'id');
+
+        $ids = [];
+        foreach ($this->profilsPourRattachement($user) as $profil) {
+            $trouve = $this->departementDuCollaborateur(
+                $profil,
+                $departements,
+                $departementsParNom,
+                $departementsParResponsable,
+                $nPlus1,
+                $cle,
+            );
+            if ($trouve !== null && (int) $trouve->id === (int) $departement->id) {
+                $ids[] = (int) $profil->id;
+            }
+        }
+
+        if ($ids === []) {
+            return collect();
+        }
+
+        return $this->profils($user, fn (Builder $query) => $query->whereIn('id', $ids));
+    }
+
     private function cle(?string $valeur): string
     {
         return mb_strtolower(trim((string) $valeur));
+    }
+
+    /**
+     * Libellés de fonction qui désignent le département quand le champ département est vide.
+     *
+     * @return list<string>
+     */
+    private function indicesMetier(Departement $departement): array
+    {
+        $synonymes = [
+            'rh' => ['capital humain', 'ressources humaines'],
+        ];
+
+        return $synonymes[$this->cle($departement->nom)] ?? [];
     }
 
     /**

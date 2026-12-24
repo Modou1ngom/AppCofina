@@ -2,6 +2,9 @@
 
 namespace App\Models;
 
+use App\Casts\OptionallyEncrypted;
+use App\Support\HierarchieN1Sync;
+use App\Support\ProfilOrganisationSync;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 
@@ -14,6 +17,16 @@ class Profil extends Model
     public const POINTAGE_PRIS_EN_CHARGE = 'pris_en_charge';
 
     protected $table = 'profiles';
+
+    /**
+     * @var list<string>
+     */
+    protected $hidden = [
+        'piece_identite_chemin',
+        'document_contrat_chemin',
+        'photo_identite_chemin',
+        'cv_chemin',
+    ];
 
     protected $fillable = [
         'matricule',
@@ -118,6 +131,14 @@ class Profil extends Model
         'adhesion_assurance' => 'boolean',
         'ayants_droit' => 'array',
         'beneficiaires_assurance' => 'array',
+        'numero_cni' => OptionallyEncrypted::class,
+        'numero_compte' => OptionallyEncrypted::class,
+        'telephone' => OptionallyEncrypted::class,
+        'telephone_professionnel' => OptionallyEncrypted::class,
+        'email_personnel' => OptionallyEncrypted::class,
+        'adresse' => OptionallyEncrypted::class,
+        'lieu_naissance' => OptionallyEncrypted::class,
+        'numero_carte_assurance' => OptionallyEncrypted::class,
         'nombre_supervises' => 'integer',
         'age' => 'integer',
         'nombre_enfants' => 'integer',
@@ -133,9 +154,12 @@ class Profil extends Model
             }
 
             $profil->syncDerivedRhFields();
+            ProfilOrganisationSync::appliquer($profil);
         });
 
         static::created(function (Profil $profil): void {
+            HierarchieN1Sync::synchroniserDepuisProfil($profil);
+
             if ($profil->date_entree || ! $profil->created_at) {
                 return;
             }
@@ -143,6 +167,12 @@ class Profil extends Model
             $profil->forceFill([
                 'date_entree' => $profil->created_at->toDateString(),
             ])->saveQuietly();
+        });
+
+        static::updated(function (Profil $profil): void {
+            if ($profil->wasChanged(['n_plus_1_id', 'email'])) {
+                HierarchieN1Sync::synchroniserDepuisProfil($profil);
+            }
         });
     }
 
@@ -186,6 +216,11 @@ class Profil extends Model
     public function mouvements()
     {
         return $this->hasMany(ProfilMouvement::class, 'profil_id')->orderByDesc('date_effet')->orderByDesc('id');
+    }
+
+    public function parcours()
+    {
+        return $this->hasMany(ProfilParcours::class, 'profil_id')->orderBy('rang');
     }
 
     public function remunerations()
@@ -233,6 +268,26 @@ class Profil extends Model
     public function filiale()
     {
         return $this->belongsTo(Filiale::class, 'filiale_id');
+    }
+
+    public function directionRattachee()
+    {
+        return $this->belongsTo(Direction::class, 'direction_id');
+    }
+
+    public function departementRattache()
+    {
+        return $this->belongsTo(Departement::class, 'departement_id');
+    }
+
+    public function serviceRattache()
+    {
+        return $this->belongsTo(Service::class, 'service_id');
+    }
+
+    public function agenceRattachee()
+    {
+        return $this->belongsTo(Agence::class, 'agence_id');
     }
 
     public function pointageDemandePar()
@@ -361,5 +416,48 @@ class Profil extends Model
         $nextNumber = $maxNumber + 1;
 
         return "{$prefix}{$nextNumber}";
+    }
+
+    public static function normaliserModeTravail(mixed $valeur): ?string
+    {
+        $texte = self::cleNormalisee($valeur);
+        if ($texte === '') {
+            return null;
+        }
+
+        return match (true) {
+            str_contains($texte, 'hybrid') => 'hybride',
+            str_contains($texte, 'tele') => 'teletravail',
+            str_contains($texte, 'present') => 'presentiel',
+            default => is_string($valeur) ? trim($valeur) : null,
+        };
+    }
+
+    public static function normaliserStatutProfessionnel(mixed $valeur): ?string
+    {
+        $texte = self::cleNormalisee($valeur);
+        if ($texte === '') {
+            return null;
+        }
+
+        return match ($texte) {
+            'actif', 'titulaire', 'active' => 'actif',
+            'suspendu', 'suspendue' => 'suspendu',
+            'sorti', 'sortie', 'inactif' => 'sorti',
+            default => is_string($valeur) ? trim($valeur) : null,
+        };
+    }
+
+    private static function cleNormalisee(mixed $valeur): string
+    {
+        $texte = mb_strtolower(trim((string) $valeur));
+        $texte = strtr($texte, [
+            'é' => 'e',
+            'è' => 'e',
+            'ê' => 'e',
+            'à' => 'a',
+        ]);
+
+        return preg_replace('/[^a-z0-9]+/', '', $texte) ?? '';
     }
 }

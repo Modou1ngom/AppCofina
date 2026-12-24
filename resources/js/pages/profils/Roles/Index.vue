@@ -7,6 +7,11 @@ import DataTable, { type Column } from '@/components/DataTable.vue';
 import { Code, Eye, Pencil, Trash2 } from 'lucide-vue-next';
 import { computed } from 'vue';
 
+import { useAppDialog } from '@/composables/useAppDialog';
+
+
+const { confirmer: confirmerDialogue } = useAppDialog();
+
 interface Role {
     id: number;
     nom: string;
@@ -69,8 +74,8 @@ const breadcrumbs: BreadcrumbItem[] = [
     },
 ];
 
-const deleteRole = (id: number) => {
-    if (confirm('Êtes-vous sûr de vouloir supprimer ce rôle ?')) {
+const deleteRole = async (id: number) => {
+    if (await confirmerDialogue('Êtes-vous sûr de vouloir supprimer ce rôle ?')) {
         router.delete(`/roles/${id}`);
     }
 };

@@ -5,6 +5,11 @@ import { type BreadcrumbItem } from '@/types';
 import { Button } from '@/components/ui/button';
 import { ClipboardCheck, Send } from 'lucide-vue-next';
 
+import { useAppDialog } from '@/composables/useAppDialog';
+
+
+const { confirmer: confirmerDialogue } = useAppDialog();
+
 interface Row {
     id: number;
     user_id: number;
@@ -64,9 +69,9 @@ const demarrerTraitement = (d: Row) => {
     router.get(`/avances-salaire/${d.id}/integration-rh/form`);
 };
 
-const terminerTraitement = (d: Row) => {
+const terminerTraitement = async (d: Row) => {
     if (!peutAgirSurLigne(d) || d.statut !== 'en_cours_traitement') return;
-    if (!confirm('Terminer l’intégration pour cette demande ?')) return;
+    if (!await confirmerDialogue('Terminer l’intégration pour cette demande ?')) return;
     router.post(`/avances-salaire/${d.id}/terminer-integration-rh`, {}, { preserveScroll: true });
 };
 
@@ -112,9 +117,9 @@ function sensBadgeClass(sens: string): string {
     return 'border-neutral-200 bg-neutral-50 text-neutral-700';
 }
 
-function envoyerTemplateVersApi(): void {
+async function envoyerTemplateVersApi(): Promise<void> {
     if (!props.integrationExterne || !props.integrationTemplateLines?.length) return;
-    if (!confirm('Envoyer toutes les lignes du tableau vers l’application d’intégration (API) ?')) return;
+    if (!await confirmerDialogue('Envoyer toutes les lignes du tableau vers l’application d’intégration (API) ?')) return;
     router.post('/avances-salaire/integration-rh/envoyer-template-externe', {}, { preserveScroll: true });
 }
 </script>
@@ -125,7 +130,7 @@ function envoyerTemplateVersApi(): void {
 
         <div class="p-6">
        
-            <div class="mt-8 overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-sm">
+            <div class="mt-8 overflow-x-auto rounded-2xl border border-neutral-200 bg-white shadow-sm">
                 <div class="flex flex-col gap-3 border-b border-neutral-200 bg-gradient-to-r from-red-50 via-white to-white px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
                     <div>
                         <h2 class="text-base font-semibold text-neutral-900">

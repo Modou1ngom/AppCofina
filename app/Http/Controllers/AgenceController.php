@@ -4,11 +4,11 @@ namespace App\Http\Controllers;
 
 use App\Models\Agence;
 use App\Models\Departement;
-use App\Models\Filiale;
 use App\Models\Profil;
 use App\Models\User;
 use App\Support\StructureTableau;
 use Illuminate\Http\Request;
+use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\Auth;
 use Inertia\Inertia;
 
@@ -20,7 +20,7 @@ class AgenceController extends Controller
     public function index(Request $request)
     {
         $user = Auth::user();
-        $perPage = (int) $request->get('per_page', 5);
+        $perPage = (int) $request->get('per_page', 15);
 
         $query = Agence::query();
 
@@ -30,15 +30,37 @@ class AgenceController extends Controller
             $query->whereRaw('0 = 1');
         }
 
-        $agences = $query->with([
+        $retenues = $query->with([
             'departement:id,nom,direction',
             'chefAgence:id,prenom,nom',
-        ])->orderBy('nom')->paginate($perPage);
+        ])->orderBy('nom')->get()
+            ->groupBy(fn (Agence $agence) => StructureTableau::cleLieu($agence->nom))
+            ->map(fn ($groupe) => $groupe->sortBy(fn (Agence $agence) => sprintf(
+                '%d%d%d%d%05d',
+                $agence->chef_agence_id ? 0 : 1,
+                filled($agence->code_agent) ? 0 : 1,
+                $agence->departement_id ? 0 : 1,
+                mb_strtoupper($agence->nom) === $agence->nom ? 1 : 0,
+                $agence->id,
+            ))->first())
+            ->sortBy(fn (Agence $agence) => mb_strtolower($agence->nom))
+            ->values();
 
-        // Compter le nombre de profils par agence
-        $agences->each(function ($agence) {
-            $agence->profils_count = Profil::where('site', $agence->nom)->count();
-        });
+        if ($user) {
+            $effectifs = app(StructureTableau::class)->effectifsAgences($retenues, $user);
+            $retenues->each(function (Agence $agence) use ($effectifs) {
+                $agence->profils_count = $effectifs[$agence->id] ?? 0;
+            });
+        }
+
+        $page = max(1, (int) $request->get('page', 1));
+        $agences = new LengthAwarePaginator(
+            $retenues->slice(($page - 1) * $perPage, $perPage)->values(),
+            $retenues->count(),
+            $perPage,
+            $page,
+            ['path' => $request->url(), 'query' => $request->query()],
+        );
 
         return Inertia::render('agences/Index', [
             'agences' => $agences,

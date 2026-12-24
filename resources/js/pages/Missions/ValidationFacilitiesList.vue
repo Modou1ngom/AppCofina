@@ -60,7 +60,7 @@ const breadcrumbs: BreadcrumbItem[] = [
                         <MissionLogistiqueTabs context="facilities" :active-tab="activeTab" />
                     </div>
 
-                    <div :class="[missionTableWrap, 'overflow-hidden']">
+                    <div :class="[missionTableWrap]">
                         <MissionNumeroSearch :filtre-numero="filtreNumero" />
                         <table class="w-full min-w-[640px] text-sm">
                     <thead :class="missionTableHead">

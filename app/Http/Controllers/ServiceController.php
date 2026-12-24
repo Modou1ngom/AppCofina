@@ -15,7 +15,7 @@ class ServiceController extends Controller
 {
     public function index(Request $request)
     {
-        $perPage = (int) $request->get('per_page', 5);
+        $perPage = (int) $request->get('per_page', 15);
         $services = Service::query()
             ->with([
                 'responsable:id,prenom,nom,matricule',

@@ -8,6 +8,11 @@ import ListeConsultation, { type CarteConsultation } from '@/components/ListeCon
 import { Code, Eye, Pencil, Trash2 } from 'lucide-vue-next';
 import { computed } from 'vue';
 
+import { useAppDialog } from '@/composables/useAppDialog';
+
+
+const { confirmer: confirmerDialogue } = useAppDialog();
+
 interface Agence {
     id: number;
     nom: string;
@@ -38,7 +43,7 @@ const props = withDefaults(defineProps<Props>(), { peutGerer: false });
 
 const currentPage = computed(() => props.agences.current_page || props.agences.meta?.current_page || 1);
 const totalItems = computed(() => props.agences.total || props.agences.meta?.total || 0);
-const perPage = computed(() => props.agences.per_page || props.agences.meta?.per_page || 5);
+const perPage = computed(() => props.agences.per_page || props.agences.meta?.per_page || 15);
 
 const handlePageChange = (page: number) => {
     const urlParams = new URLSearchParams(window.location.search);
@@ -144,8 +149,8 @@ const breadcrumbs: BreadcrumbItem[] = [
     },
 ];
 
-const deleteAgence = (id: number) => {
-    if (confirm('Êtes-vous sûr de vouloir supprimer cette agence ?')) {
+const deleteAgence = async (id: number) => {
+    if (await confirmerDialogue('Êtes-vous sûr de vouloir supprimer cette agence ?')) {
         router.delete(`/agences/${id}`);
     }
 };

@@ -125,7 +125,7 @@ const boutonActif = 'border-[#DC2626] bg-[#DC2626] font-semibold text-white';
         <div class="mb-4 flex flex-wrap items-center gap-2">
             <label class="relative min-w-[160px] flex-1">
                 <Search class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#94A3B8]" />
-                <input v-model="recherche" type="search" :placeholder="`Rechercher un ${colonne.toLowerCase()}...`" :class="[champ, 'w-full pl-9']" />
+                <input v-model="recherche" type="search" :placeholder="colonne === 'Structure' ? 'Rechercher une structure...' : `Rechercher un ${colonne.toLowerCase()}...`" :class="[champ, 'w-full pl-9']" />
             </label>
             <select v-model="responsableFiltre" :class="[champ, 'w-44 truncate']" aria-label="Responsable">
                 <option value="">Tous les responsables</option>
@@ -152,7 +152,7 @@ const boutonActif = 'border-[#DC2626] bg-[#DC2626] font-semibold text-white';
                 </thead>
                 <tbody>
                     <tr v-if="lignes.length === 0">
-                        <td colspan="6" class="px-3 py-6 text-center text-sm text-[#64748B]">Aucun {{ colonne.toLowerCase() }} pour cette sélection.</td>
+                        <td colspan="6" class="px-3 py-6 text-center text-sm text-[#64748B]">{{ colonne === 'Structure' ? 'Aucune structure' : `Aucun ${colonne.toLowerCase()}` }} pour cette sélection.</td>
                     </tr>
                     <tr v-for="departement in lignes" :key="departement.id" class="border-t border-[#F1F5F9]">
                         <td class="px-3 py-2">
@@ -216,7 +216,7 @@ const boutonActif = 'border-[#DC2626] bg-[#DC2626] font-semibold text-white';
 
         <div class="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm text-[#64748B]">
             <p>Affichage de {{ debut }} à {{ fin }} sur {{ filtres.length }} élément{{ filtres.length > 1 ? 's' : '' }}</p>
-            <nav class="flex items-center gap-1" aria-label="Pagination des départements">
+            <nav class="flex items-center gap-1" :aria-label="`Pagination des ${titre.replace(/^Liste des /i, '').toLowerCase()}`">
                 <button type="button" :class="[boutonPage, boutonNeutre]" :disabled="page === 1" aria-label="Première page" @click="allerA(1)"><ChevronsLeft class="h-4 w-4" /></button>
                 <button type="button" :class="[boutonPage, boutonNeutre]" :disabled="page === 1" aria-label="Page précédente" @click="allerA(page - 1)"><ChevronLeft class="h-4 w-4" /></button>
                 <button

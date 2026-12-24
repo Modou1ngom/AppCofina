@@ -52,7 +52,9 @@ class PerformanceExcelImport
             ];
         }
 
-        $profils = Profil::query()->get(['id', 'prenom', 'nom', 'email', 'email_personnel']);
+        $profilsQuery = Profil::query();
+        $user->applyFilialeScopeToQuery($profilsQuery);
+        $profils = $profilsQuery->get(['id', 'prenom', 'nom', 'email', 'email_personnel']);
         $parEmail = $this->indexerEmails($profils);
         $importes = 0;
         $misAJour = 0;

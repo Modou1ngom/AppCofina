@@ -10,7 +10,9 @@ use App\Models\MissionParticipant;
 use App\Models\MissionRapportPieceJointe;
 use App\Models\Profil;
 use App\Models\User;
+use App\Services\MissionAccessService;
 use App\Services\MissionNotificationService;
+use App\Support\FormRequestResolver;
 use App\Support\MissionRapport;
 use App\Support\MissionSites;
 use Carbon\Carbon;
@@ -21,7 +23,6 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
-use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -33,36 +34,9 @@ use ZipArchive;
 
 class MissionController extends Controller
 {
-    private const ACTIONS_VALIDATION_VALIDATEUR = [
-        'approbation',
-        'attribution_facilities',
-        'generation_ordre_mission',
-        'rejet',
-        'renvoi',
-    ];
-
-    /**
-     * @return array<int, int>
-     */
-    private function idsMissionsValideesParUtilisateur(User $user): array
-    {
-        return MissionLog::query()
-            ->where('user_id', $user->id)
-            ->whereIn('action', self::ACTIONS_VALIDATION_VALIDATEUR)
-            ->distinct()
-            ->pluck('mission_id')
-            ->map(fn ($id) => (int) $id)
-            ->all();
-    }
-
-    private function utilisateurAValideMission(User $user, Mission $mission): bool
-    {
-        return MissionLog::query()
-            ->where('mission_id', $mission->id)
-            ->where('user_id', $user->id)
-            ->whereIn('action', self::ACTIONS_VALIDATION_VALIDATEUR)
-            ->exists();
-    }
+    public function __construct(
+        private MissionAccessService $missionAccess,
+    ) {}
 
     /**
      * @param  array<int, string>  $etapesEnCours
@@ -78,27 +52,6 @@ class MissionController extends Controller
         });
     }
 
-    /**
-     * Missions validées par l'utilisateur qui ne sont plus à son étape (hors renvois actifs).
-     *
-     * @return array<int, int>
-     */
-    private function idsMissionsHistoriqueValideesParUtilisateur(User $user): array
-    {
-        $ids = $this->idsMissionsValideesParUtilisateur($user);
-        if ($ids === []) {
-            return [];
-        }
-
-        return Mission::query()
-            ->whereIn('id', $ids)
-            ->get()
-            ->filter(fn (Mission $mission) => ! $this->peutTraiterEtapeCourante($user, $mission))
-            ->pluck('id')
-            ->map(fn ($id) => (int) $id)
-            ->values()
-            ->all();
-    }
 
     /**
      * @param  \Illuminate\Database\Eloquent\Builder<\App\Models\Mission>  $query
@@ -176,231 +129,11 @@ class MissionController extends Controller
         return $filtreNumero !== '' && ctype_digit($filtreNumero) ? $filtreNumero : '';
     }
 
-    private function appliquerFiltreBrouillonsDemandeur($query, User $user): void
-    {
-        $query->where(function ($q) use ($user) {
-            $q->where(function ($inner) {
-                $inner->where('status', '!=', 'brouillon')
-                    ->where('current_step', '!=', Mission::STEP_BROUILLON);
-            })->orWhere('demandeur_id', $user->id);
-        });
-    }
-
-    private function utilisateurAVisibiliteMissionsComplete(User $user): bool
-    {
-        return $user->isAudit();
-    }
-
-    /**
-     * @param  \Illuminate\Database\Eloquent\Builder<\App\Models\Mission>  $query
-     */
-    private function appliquerFiltreMissionsVisiblesUtilisateur($query, User $user, bool $inclureMissionsValidees = true): void
-    {
-        $this->appliquerFiltreBrouillonsDemandeur($query, $user);
-
-        if ($this->utilisateurAVisibiliteMissionsComplete($user)) {
-            return;
-        }
-
-        $profilId = $this->trouverProfilPourUser($user)?->id;
-        $idsValidees = $inclureMissionsValidees ? $this->idsMissionsValideesParUtilisateur($user) : [];
-
-        $query->where(function ($inner) use ($user, $profilId, $idsValidees) {
-            $inner->where('demandeur_id', $user->id)
-                ->orWhere(function ($q) use ($user) {
-                    $q->where('status', '!=', 'brouillon')
-                        ->where('current_step', '!=', Mission::STEP_BROUILLON)
-                        ->whereHas('participants', fn ($pq) => $pq->where('users.id', $user->id));
-                });
-            if ($profilId) {
-                $inner->orWhere(function ($q) use ($profilId) {
-                    $q->where('status', '!=', 'brouillon')
-                        ->where('current_step', '!=', Mission::STEP_BROUILLON)
-                        ->whereHas(
-                            'missionParticipants',
-                            fn ($mq) => $mq->where('profil_id', $profilId)->where('role_dans_mission', 'missionnaire'),
-                        );
-                });
-            }
-            if ($user->isMd()) {
-                $inner->orWhere(function ($q) {
-                    $q->where('current_step', Mission::STEP_ATTENTE_MD)
-                        ->where('status', 'en_cours');
-                });
-            }
-            if ($user->isDga()) {
-                $inner->orWhere(function ($q) use ($user) {
-                    $this->contraindreMissionsEnAttenteValidationDga($q, $user);
-                });
-            }
-            $inner->orWhere(function ($q) use ($user, $profilId) {
-                $q->where('current_step', Mission::STEP_ATTENTE_N1)
-                    ->where('status', 'en_cours')
-                    ->where(function ($n1) use ($user, $profilId) {
-                        $n1->where('n2_beneficiaire_id', $user->id)
-                            ->orWhereHas('demandeur', fn ($dq) => $dq->where('manager_id', $user->id));
-                        if ($profilId !== null) {
-                            $n1->orWhereHas('demandeur', function ($dq) use ($profilId) {
-                                $dq->whereHas('profil', fn ($pq) => $pq->where('n_plus_1_id', $profilId));
-                            });
-                        }
-                    });
-            });
-            if ($user->isLogistique()) {
-                $inner->orWhere(function ($q) {
-                    $q->where('current_step', Mission::STEP_ATTENTE_FACILITIES)
-                        ->where('status', 'en_cours');
-                });
-            }
-            if ($this->peutSignerRrh($user)) {
-                $inner->orWhere(function ($q) {
-                    $q->where('current_step', Mission::STEP_ATTENTE_SIGNATURE_RRH)
-                        ->where('status', 'en_cours');
-                });
-            }
-            if ($this->peutValiderRh($user)) {
-                $inner->orWhere(function ($q) {
-                    $q->whereIn('current_step', [Mission::STEP_ATTENTE_RH, 'ATTENTE_RH_LOGISTIQUE'])
-                        ->where('status', 'en_cours');
-                });
-            }
-            if ($user->isFinance()) {
-                $inner->orWhere(function ($q) use ($user) {
-                    $q->where(function ($finance) use ($user) {
-                        $finance->where('current_step', Mission::STEP_ATTENTE_FINANCE)
-                            ->orWhere('finance_logistique_validee_par', $user->id);
-                    });
-                });
-            }
-            if ($idsValidees !== []) {
-                $inner->orWhereIn('id', $idsValidees);
-            }
-        });
-    }
-
-    private function missionVisiblePourUtilisateur(User $user, Mission $mission, bool $inclureHistoriqueValidees = true): bool
-    {
-        if ($this->utilisateurAVisibiliteMissionsComplete($user)) {
-            return true;
-        }
-
-        if ($mission->status === 'brouillon' || $mission->current_step === Mission::STEP_BROUILLON) {
-            return $this->estDemandeur($user, $mission);
-        }
-
-        if ($this->estDemandeur($user, $mission)) {
-            return true;
-        }
-
-        if ($this->estParticipant($user, $mission)) {
-            return true;
-        }
-
-        $profilId = $this->trouverProfilPourUser($user)?->id;
-        if ($profilId !== null) {
-            $mission->loadMissing('missionParticipants');
-            $estMissionnaireProfil = $mission->missionParticipants
-                ->where('profil_id', $profilId)
-                ->where('role_dans_mission', 'missionnaire')
-                ->isNotEmpty();
-            if ($estMissionnaireProfil) {
-                return true;
-            }
-        }
-
-        if ($this->peutTraiterEtapeCourante($user, $mission)) {
-            return true;
-        }
-
-        if ($user->isDga() && $mission->status === 'en_cours') {
-            $eligibleDga = Mission::query()
-                ->whereKey($mission->id)
-                ->where(function ($q) use ($user) {
-                    $this->contraindreMissionsEnAttenteValidationDga($q, $user);
-                })
-                ->exists();
-            if ($eligibleDga) {
-                return true;
-            }
-        }
-
-        if ($this->peutValiderLogistiqueFinance($user, $mission)) {
-            return true;
-        }
-
-        if ($user->isFinance()
-            && $mission->finance_logistique_validee_at !== null
-            && (int) $mission->finance_logistique_validee_par === $user->id) {
-            return true;
-        }
-
-        if ($user->isResponsableRh()
-            && in_array($mission->current_step, [Mission::STEP_ATTENTE_SIGNATURE_RRH, Mission::STEP_VALIDEE], true)) {
-            return true;
-        }
-
-        if ($this->peutValiderRh($user) && $mission->current_step === Mission::STEP_ATTENTE_SIGNATURE_RRH) {
-            return true;
-        }
-
-        if ($inclureHistoriqueValidees && $this->utilisateurAValideMission($user, $mission)) {
-            return true;
-        }
-
-        return false;
-    }
-
-    private function determinerEtatListeValidation(Mission $mission, User $user): string
-    {
-        if ($this->peutTraiterEtapeCourante($user, $mission)) {
-            $dernierLog = $mission->relationLoaded('logs')
-                ? $mission->logs->sortByDesc('created_at')->first()
-                : MissionLog::query()->where('mission_id', $mission->id)->latest()->first();
-
-            if ($dernierLog?->action === 'renvoi') {
-                return 'renvoyee';
-            }
-
-            return 'a_traiter';
-        }
-
-        if ($mission->current_step === Mission::STEP_CLOTUREE) {
-            return 'cloturee';
-        }
-
-        return 'traitee';
-    }
-
-    private function appliquerEnrichissementListeValidation($paginator, User $user): void
-    {
-        $paginator->getCollection()->transform(function (Mission $mission) use ($user) {
-            $mission->setAttribute('validation_etat', $this->determinerEtatListeValidation($mission, $user));
-            $mission->setAttribute('etape_libelle', $this->libelleEtapeMission($mission));
-
-            return $mission;
-        });
-    }
-
-    private function peutTraiterEtapeCourante(User $user, Mission $mission): bool
-    {
-        return match ($mission->current_step) {
-            Mission::STEP_ATTENTE_N1 => $this->estN1Validateur($user, $mission),
-            Mission::STEP_ATTENTE_DGA => $user->isDga(),
-            Mission::STEP_ATTENTE_MD => $user->isMd(),
-            Mission::STEP_ATTENTE_RH, 'ATTENTE_RH_LOGISTIQUE' => $this->peutValiderRh($user),
-            Mission::STEP_ATTENTE_FACILITIES => $user->isLogistique(),
-            Mission::STEP_ATTENTE_SIGNATURE_RRH => $user->isResponsableRh(),
-            Mission::STEP_ATTENTE_FINANCE => $user->isFinance(),
-            Mission::STEP_ATTENTE_RAPPORT => $this->estMissionnaire($user, $mission),
-            Mission::STEP_ATTENTE_VALIDATION_RAPPORT => $this->estDemandeur($user, $mission),
-            default => false,
-        };
-    }
 
     private function notifierEtapeCourante(Mission $mission, ?string $messageParticipants = null): void
     {
         $mission->loadMissing('demandeur');
-        $etapeLabel = $this->libelleEtapeMission($mission);
+        $etapeLabel = $this->missionAccess->libelleEtapeMission($mission);
 
         MissionNotificationService::notifyDemandeurChangementEtape($mission, $etapeLabel);
         MissionNotificationService::notifyResponsablesEtapeCourante($mission, $etapeLabel);
@@ -412,59 +145,19 @@ class MissionController extends Controller
         $mission->update(['last_reminder_at' => null]);
     }
 
-    private function peutValiderRh(User $user): bool
-    {
-        return $user->isRh();
-    }
-
-    private function peutSignerRrh(User $user): bool
-    {
-        return $user->isResponsableRh();
-    }
-
-    private function estDemandeur(User $user, Mission $mission): bool
-    {
-        return $mission->demandeur_id === $user->id;
-    }
 
     private function demandeurPeutModifierDemande(User $user, Mission $mission): bool
     {
-        return $this->estDemandeur($user, $mission)
+        return $this->missionAccess->estDemandeur($user, $mission)
             && in_array($mission->status, ['brouillon', 'renvoye'], true);
     }
 
-    private function estN1Validateur(User $user, Mission $mission): bool
-    {
-        if ($mission->n2_beneficiaire_id === $user->id) {
-            return true;
-        }
-
-        $mission->loadMissing('demandeur');
-        $demandeur = $mission->demandeur;
-
-        if ($demandeur === null) {
-            return false;
-        }
-
-        if ($demandeur->manager_id === $user->id) {
-            return true;
-        }
-
-        $profilValidateur = $this->trouverProfilPourUser($user);
-        $profilDemandeur = $this->trouverProfilPourUser($demandeur);
-
-        if ($profilValidateur !== null && $profilDemandeur?->n_plus_1_id === $profilValidateur->id) {
-            return true;
-        }
-
-        return $this->resoudreN1ValidateurId($demandeur) === $user->id;
-    }
 
     private function n1PeutModifierDemande(User $user, Mission $mission): bool
     {
         return $mission->current_step === Mission::STEP_ATTENTE_N1
-            && $this->estN1Validateur($user, $mission)
-            && ! $this->estDemandeur($user, $mission)
+            && $this->missionAccess->estN1Validateur($user, $mission)
+            && ! $this->missionAccess->estDemandeur($user, $mission)
             && ! $user->isDga();
     }
 
@@ -472,54 +165,11 @@ class MissionController extends Controller
     {
         $mission->loadMissing('demandeur');
 
-        return $this->estDemandeur($user, $mission)
+        return $this->missionAccess->estDemandeur($user, $mission)
             ? $user
             : ($mission->demandeur ?? $user);
     }
 
-    private function resoudreN1ValidateurId(User $demandeur): ?int
-    {
-        if ($demandeur->manager_id) {
-            return (int) $demandeur->manager_id;
-        }
-
-        $profil = $this->trouverProfilPourUser($demandeur);
-        if ($profil === null || $profil->n_plus_1_id === null) {
-            return null;
-        }
-
-        $n1Profil = Profil::query()->find($profil->n_plus_1_id);
-        if ($n1Profil === null) {
-            return null;
-        }
-
-        return $this->trouverUserPourProfil($n1Profil)?->id;
-    }
-
-    /**
-     * Missions en attente de validation DGA (N+1 combiné et/ou étape DGA).
-     *
-     * @param  \Illuminate\Database\Eloquent\Builder<\App\Models\Mission>  $query
-     */
-    private function contraindreMissionsEnAttenteValidationDga($query, User $user): void
-    {
-        $dgaProfilId = $this->trouverProfilPourUser($user)?->id;
-
-        $query->where('status', 'en_cours')
-            ->where(function ($q) use ($user, $dgaProfilId) {
-                $q->where(function ($q2) use ($user, $dgaProfilId) {
-                    $q2->where('current_step', Mission::STEP_ATTENTE_N1)
-                        ->where(function ($q3) use ($user, $dgaProfilId) {
-                            $q3->where('n2_beneficiaire_id', $user->id);
-                            if ($dgaProfilId !== null) {
-                                $q3->orWhereHas('demandeur', function ($dq) use ($dgaProfilId) {
-                                    $dq->whereHas('profil', fn ($pq) => $pq->where('n_plus_1_id', $dgaProfilId));
-                                });
-                            }
-                        });
-                })->orWhere('current_step', Mission::STEP_ATTENTE_DGA);
-            });
-    }
 
     /**
      * DGA valide N+1 et DGA en une seule signature (DGA = N+1 du demandeur, ou DGA = demandeur).
@@ -530,12 +180,12 @@ class MissionController extends Controller
             return false;
         }
 
-        if ($mission->current_step === Mission::STEP_ATTENTE_N1 && $this->estN1Validateur($user, $mission)) {
+        if ($mission->current_step === Mission::STEP_ATTENTE_N1 && $this->missionAccess->estN1Validateur($user, $mission)) {
             return true;
         }
 
         return $mission->current_step === Mission::STEP_ATTENTE_DGA
-            && $this->estDemandeur($user, $mission);
+            && $this->missionAccess->estDemandeur($user, $mission);
     }
 
     private function missionAValidationN1DgaCombinee(Mission $mission): bool
@@ -570,39 +220,6 @@ class MissionController extends Controller
         return ['n1' => $n1, 'dga' => $dga, 'md' => $md];
     }
 
-    private function estMissionnaire(User $user, Mission $mission): bool
-    {
-        $profil = $this->trouverProfilPourUser($user);
-
-        return MissionParticipant::query()
-            ->where('mission_id', $mission->id)
-            ->where('role_dans_mission', 'missionnaire')
-            ->where(function ($q) use ($user, $profil) {
-                $q->where('user_id', $user->id);
-                if ($profil !== null) {
-                    $q->orWhere('profil_id', $profil->id);
-                }
-            })
-            ->exists();
-    }
-
-    private function estParticipant(User $user, Mission $mission): bool
-    {
-        if ($mission->participants()->where('users.id', $user->id)->exists()) {
-            return true;
-        }
-
-        $profil = $this->trouverProfilPourUser($user);
-        if ($profil === null) {
-            return false;
-        }
-
-        return MissionParticipant::query()
-            ->where('mission_id', $mission->id)
-            ->where('profil_id', $profil->id)
-            ->where('role_dans_mission', 'missionnaire')
-            ->exists();
-    }
 
     /**
      * @return \Illuminate\Support\Collection<int, MissionParticipant>
@@ -617,24 +234,6 @@ class MissionController extends Controller
             ->get();
     }
 
-    private function libelleEtapeMission(Mission $mission): string
-    {
-        return match ($mission->current_step) {
-            Mission::STEP_BROUILLON => 'Brouillon',
-            Mission::STEP_ATTENTE_N1 => 'En attente de validation N+1',
-            Mission::STEP_ATTENTE_DGA => 'En attente de validation DGA',
-            Mission::STEP_ATTENTE_MD => 'En attente de signature DG',
-            Mission::STEP_ATTENTE_FACILITIES => 'En attente de traitement Facilities',
-            Mission::STEP_ATTENTE_RH, 'ATTENTE_RH_LOGISTIQUE' => 'En attente de validation RH',
-            Mission::STEP_ATTENTE_SIGNATURE_RRH => 'En attente de signature Responsable RH',
-            Mission::STEP_VALIDEE => 'Validée — ordres de mission signés',
-            Mission::STEP_ATTENTE_FINANCE => 'En attente de validation Finance (dépenses logistiques)',
-            Mission::STEP_ATTENTE_RAPPORT => 'En attente du rapport de mission signé',
-            Mission::STEP_ATTENTE_VALIDATION_RAPPORT => 'En attente de validation du rapport par le demandeur',
-            Mission::STEP_CLOTUREE => 'Mission clôturée officiellement',
-            default => $mission->current_step,
-        };
-    }
 
     private function etapesApresFacilities(): array
     {
@@ -652,7 +251,7 @@ class MissionController extends Controller
 
     private function peutModifierDureeMission(User $user, Mission $mission): bool
     {
-        if (! $this->estDemandeur($user, $mission)) {
+        if (! $this->missionAccess->estDemandeur($user, $mission)) {
             return false;
         }
 
@@ -672,23 +271,6 @@ class MissionController extends Controller
             || $mission->current_step === Mission::STEP_ATTENTE_FACILITIES;
     }
 
-    private function reinitialiserLogistiqueMissionParticipant(MissionParticipant $participant): void
-    {
-        $participant->update([
-            'vehicule' => null,
-            'logement' => null,
-            'per_diem' => 0,
-            'prix_carburant' => 0,
-            'prix_transport' => 0,
-            'prix_logement' => 0,
-            'autres_frais' => 0,
-            'jours' => null,
-            'nuits' => null,
-            'besoin_chauffeur' => false,
-            'chauffeur_id' => null,
-            'chauffeur_profil_id' => null,
-        ]);
-    }
 
     /**
      * @param  array<int, int>  $missionnaireIdsSelectionnes
@@ -748,7 +330,7 @@ class MissionController extends Controller
     {
         MissionNotificationService::notifyParticipantsConcernes(
             $mission,
-            $this->libelleEtapeMission($mission),
+            $this->missionAccess->libelleEtapeMission($mission),
             $message,
         );
     }
@@ -860,7 +442,7 @@ class MissionController extends Controller
 
         $slugs = $profil->roles->pluck('slug')->all();
 
-        $user = $this->trouverUserPourProfil($profil);
+        $user = $this->missionAccess->trouverUserPourProfil($profil);
         if ($user !== null) {
             $user->loadMissing('roles');
             $slugs = array_merge($slugs, $user->roles->pluck('slug')->all());
@@ -978,7 +560,7 @@ class MissionController extends Controller
             ->get();
 
         foreach ($profilsChauffeur as $profil) {
-            $user = $this->trouverUserPourProfil($profil);
+            $user = $this->missionAccess->trouverUserPourProfil($profil);
             $name = trim(($profil->prenom ?? '').' '.($profil->nom ?? ''));
             if ($name === '') {
                 $name = $user?->name ?? $profil->email ?? 'Chauffeur';
@@ -1000,7 +582,7 @@ class MissionController extends Controller
             $entrees->push([
                 'selection_value' => 'user-'.$user->id,
                 'name' => $user->name,
-                'profil_id' => $this->trouverProfilPourUser($user)?->id,
+                'profil_id' => $this->missionAccess->trouverProfilPourUser($user)?->id,
                 'user_id' => $user->id,
             ]);
         }
@@ -1036,7 +618,7 @@ class MissionController extends Controller
         if (preg_match('/^profil-(\d+)$/', $selection, $matches)) {
             $profilId = (int) $matches[1];
             $profil = Profil::query()->find($profilId);
-            $user = $profil ? $this->trouverUserPourProfil($profil) : null;
+            $user = $profil ? $this->missionAccess->trouverUserPourProfil($profil) : null;
 
             return [
                 'chauffeur_id' => $user?->id,
@@ -1055,7 +637,7 @@ class MissionController extends Controller
         $participant->loadMissing(['chauffeur', 'chauffeurProfil']);
 
         if ($participant->chauffeur) {
-            $profil = $this->trouverProfilPourUser($participant->chauffeur);
+            $profil = $this->missionAccess->trouverProfilPourUser($participant->chauffeur);
             $nom = trim(($profil?->prenom ?? '').' '.($profil?->nom ?? ''));
 
             return $nom !== '' ? $nom : $participant->chauffeur->name;
@@ -1070,24 +652,6 @@ class MissionController extends Controller
         return null;
     }
 
-    private function trouverProfilPourUser(User $user): ?Profil
-    {
-        $user->profilCollaborateurAssocie();
-
-        return $user->profil;
-    }
-
-    private function trouverUserPourProfil(Profil $profil): ?User
-    {
-        $email = strtolower(trim((string) $profil->email));
-        if ($email === '') {
-            return null;
-        }
-
-        return User::query()
-            ->whereRaw('LOWER(TRIM(email)) = ?', [$email])
-            ->first();
-    }
 
     /**
      * @param  array<int>  $profilIds
@@ -1109,7 +673,7 @@ class MissionController extends Controller
                 continue;
             }
 
-            $user = $this->trouverUserPourProfil($profil);
+            $user = $this->missionAccess->trouverUserPourProfil($profil);
 
             MissionParticipant::create([
                 'mission_id' => $mission->id,
@@ -1145,7 +709,7 @@ class MissionController extends Controller
                 continue;
             }
 
-            $user = $this->trouverUserPourProfil($profil);
+            $user = $this->missionAccess->trouverUserPourProfil($profil);
             if ($user !== null) {
                 return $user->id;
             }
@@ -1639,27 +1203,6 @@ class MissionController extends Controller
         return preg_replace('/\s*,\s*/', ' / ', $perimetre) ?? $perimetre;
     }
 
-    private function reglesMission(bool $soumission = true): array
-    {
-        $regles = [
-            'participant_profil_ids' => ['required', 'array', 'min:1'],
-            'participant_profil_ids.*' => ['exists:profiles,id'],
-            'objet' => ['required', 'string', 'max:255'],
-            'sites_mission' => ['required', 'array', 'min:1'],
-            'sites_mission.*' => ['string', Rule::in(MissionSites::allLabels())],
-            'description' => ['required', 'string'],
-            'descriptions_sites' => ['required', 'array'],
-            'priorite' => ['required', 'in:normale,urgente,critique'],
-            'date_debut' => ['required', 'date'],
-            'date_fin' => ['required', 'date', 'after_or_equal:date_debut'],
-        ];
-
-        if ($soumission) {
-            $regles['date_debut'][] = 'after_or_equal:today';
-        }
-
-        return $regles;
-    }
 
     private function utilisateursParRole(string $slug): \Illuminate\Support\Collection
     {
@@ -1669,21 +1212,6 @@ class MissionController extends Controller
             ->get();
     }
 
-    private function notifierRole(string $roleSlug, Mission $mission, string $etapeLabel): void
-    {
-        $url = match ($mission->current_step) {
-            Mission::STEP_ATTENTE_N1 => route('missions.show', $mission),
-            Mission::STEP_ATTENTE_DGA => route('missions.validation-dga'),
-            Mission::STEP_ATTENTE_MD => route('missions.validation-md'),
-            Mission::STEP_ATTENTE_FACILITIES => route('missions.validation-facilities'),
-            Mission::STEP_ATTENTE_RH => route('missions.validation-rh-logistique'),
-            default => route('missions.show', $mission),
-        };
-
-        foreach ($this->utilisateursParRole($roleSlug) as $user) {
-            MissionNotificationService::notifyEtape($mission, $user, $etapeLabel, $url);
-        }
-    }
 
     private function logoDataUriOrdreMission(): ?string
     {
@@ -1695,10 +1223,6 @@ class MissionController extends Controller
         return 'data:image/png;base64,'.base64_encode((string) file_get_contents($logoPath));
     }
 
-    private function reglesSignatureMission(): array
-    {
-        return ['nullable', 'string', 'max:500000', 'regex:/^data:image\/(png|jpe?g|webp);base64,/'];
-    }
 
     private function optimiserSignatureImage(?string $signature): ?string
     {
@@ -1827,7 +1351,7 @@ class MissionController extends Controller
                 : 'missions.index',
             Mission::STEP_ATTENTE_MD => ($user && $user->isMd()) ? 'missions.validation-md' : 'missions.index',
             Mission::STEP_ATTENTE_FACILITIES => ($user && $user->isLogistique()) ? 'missions.validation-facilities' : 'missions.index',
-            Mission::STEP_ATTENTE_RH, 'ATTENTE_RH_LOGISTIQUE' => ($user && $this->peutValiderRh($user))
+            Mission::STEP_ATTENTE_RH, 'ATTENTE_RH_LOGISTIQUE' => ($user && $this->missionAccess->peutValiderRh($user))
                 ? 'missions.validation-rh-logistique'
                 : 'missions.index',
             Mission::STEP_ATTENTE_SIGNATURE_RRH => ($user && $user->isResponsableRh())
@@ -1851,9 +1375,9 @@ class MissionController extends Controller
 
         return $user->isAdmin()
             || $user->isAudit()
-            || $this->estDemandeur($user, $mission)
-            || $this->estParticipant($user, $mission)
-            || $this->peutTraiterEtapeCourante($user, $mission)
+            || $this->missionAccess->estDemandeur($user, $mission)
+            || $this->missionAccess->estParticipant($user, $mission)
+            || $this->missionAccess->peutTraiterEtapeCourante($user, $mission)
             || $user->isLogistique()
             || $user->isFinance()
             || $user->isRh()
@@ -1867,7 +1391,7 @@ class MissionController extends Controller
             return '—';
         }
 
-        $profil = $this->trouverProfilPourUser($user);
+        $profil = $this->missionAccess->trouverProfilPourUser($user);
         if ($profil !== null) {
             $nomComplet = trim(($profil->prenom ?? '').' '.($profil->nom ?? ''));
             if ($nomComplet !== '') {
@@ -1907,7 +1431,7 @@ class MissionController extends Controller
     {
         $mission->loadMissing(['demandeur', 'participants', 'logs.auteur']);
 
-        $profilDemandeur = $this->trouverProfilPourUser($mission->demandeur);
+        $profilDemandeur = $this->missionAccess->trouverProfilPourUser($mission->demandeur);
         $profilDemandeur?->loadMissing('filiale');
 
         $beneficiaires = $this->missionnairesMission($mission)
@@ -2057,7 +1581,7 @@ class MissionController extends Controller
                 }
                 $chauffeursDejaAjoutes->push($cle);
 
-                $profil = $this->trouverProfilPourUser($missionnaire->chauffeur);
+                $profil = $this->missionAccess->trouverProfilPourUser($missionnaire->chauffeur);
                 $prenom = trim((string) ($profil?->prenom ?? ''));
                 $nom = trim((string) ($profil?->nom ?? ''));
                 $nomComplet = $prenom !== '' && $nom !== ''
@@ -2098,7 +1622,7 @@ class MissionController extends Controller
         if ($chauffeursDejaAjoutes->isEmpty() && $mission->chauffeur_id) {
             $chauffeur = User::query()->find($mission->chauffeur_id);
             if ($chauffeur) {
-                $profil = $this->trouverProfilPourUser($chauffeur);
+                $profil = $this->missionAccess->trouverProfilPourUser($chauffeur);
                 $prenom = trim((string) ($profil?->prenom ?? ''));
                 $nom = trim((string) ($profil?->nom ?? ''));
                 $ordres[] = [
@@ -2271,15 +1795,15 @@ class MissionController extends Controller
         if (in_array($mission->current_step, $etapesPdfDisponible, true)) {
             return $user->isAdmin()
                 || $user->isAudit()
-                || $this->estDemandeur($user, $mission)
+                || $this->missionAccess->estDemandeur($user, $mission)
                 || $estParticipant
-                || $this->peutValiderRh($user)
+                || $this->missionAccess->peutValiderRh($user)
                 || $user->isResponsableRh()
                 || $user->isFinance();
         }
 
         if ($mission->current_step === Mission::STEP_ATTENTE_SIGNATURE_RRH) {
-            return $user->isResponsableRh() || $this->peutValiderRh($user);
+            return $user->isResponsableRh() || $this->missionAccess->peutValiderRh($user);
         }
 
         return false;
@@ -2293,9 +1817,9 @@ class MissionController extends Controller
 
         return $user->isAdmin()
             || $user->isAudit()
-            || $this->estDemandeur($user, $mission)
+            || $this->missionAccess->estDemandeur($user, $mission)
             || $estParticipant
-            || $this->peutValiderRh($user)
+            || $this->missionAccess->peutValiderRh($user)
             || $user->isResponsableRh();
     }
 
@@ -2314,10 +1838,10 @@ class MissionController extends Controller
         $user = $request->user();
 
         $missionsQuery = Mission::with(['demandeur', 'beneficiaire', 'participants']);
-        $this->appliquerFiltreMissionsVisiblesUtilisateur($missionsQuery, $user);
+        $this->missionAccess->appliquerFiltreMissionsVisiblesUtilisateur($missionsQuery, $user);
 
         $statsQuery = Mission::query();
-        $this->appliquerFiltreMissionsVisiblesUtilisateur($statsQuery, $user);
+        $this->missionAccess->appliquerFiltreMissionsVisiblesUtilisateur($statsQuery, $user);
 
         $this->appliquerFiltresTableauDeBord($missionsQuery, $request);
 
@@ -2328,8 +1852,8 @@ class MissionController extends Controller
 
         $missions->getCollection()->transform(function (Mission $mission) use ($user) {
             $mission->setAttribute('is_demandeur', $mission->demandeur_id === $user->id);
-            $mission->setAttribute('is_missionnaire', $this->estParticipant($user, $mission));
-            $mission->setAttribute('etape_libelle', $this->libelleEtapeMission($mission));
+            $mission->setAttribute('is_missionnaire', $this->missionAccess->estParticipant($user, $mission));
+            $mission->setAttribute('etape_libelle', $this->missionAccess->libelleEtapeMission($mission));
             $mission->setAttribute('peut_modifier_demande', $this->demandeurPeutModifierDemande($user, $mission));
 
             return $mission;
@@ -2340,7 +1864,7 @@ class MissionController extends Controller
             'isAuditMode' => $user->isAudit(),
             'authUserId' => $user->id,
             'vueTableauDeBord' => true,
-            'voitToutesLesMissions' => $this->utilisateurAVisibiliteMissionsComplete($user),
+            'voitToutesLesMissions' => $this->missionAccess->utilisateurAVisibiliteMissionsComplete($user),
             'statsMissions' => [
                 'total' => (clone $statsQuery)->count(),
                 'en_cours' => (clone $statsQuery)->where('status', 'en_cours')->count(),
@@ -2381,10 +1905,10 @@ class MissionController extends Controller
     public function vueMissionsTraitees(Request $request): Response
     {
         $user = $request->user();
-        $idsHistoriqueValidees = $this->idsMissionsHistoriqueValideesParUtilisateur($user);
+        $idsHistoriqueValidees = $this->missionAccess->idsMissionsHistoriqueValideesParUtilisateur($user);
 
         $missionsQuery = Mission::with(['demandeur', 'beneficiaire', 'logs' => fn ($q) => $q->latest()->limit(1)]);
-        $this->appliquerFiltreMissionsVisiblesUtilisateur($missionsQuery, $user);
+        $this->missionAccess->appliquerFiltreMissionsVisiblesUtilisateur($missionsQuery, $user);
 
         $this->appliquerFiltreNumeroMission($missionsQuery, $request);
 
@@ -2406,7 +1930,7 @@ class MissionController extends Controller
             ->paginate(20)
             ->withQueryString();
 
-        $this->appliquerEnrichissementListeValidation($missions, $user);
+        $this->missionAccess->appliquerEnrichissementListeValidation($missions, $user);
 
         return Inertia::render('Missions/Traitees', [
             'missions' => $missions,
@@ -2436,12 +1960,12 @@ class MissionController extends Controller
         $action = $request->input('action', 'soumettre');
         $estBrouillon = $action === 'brouillon';
 
-        $validated = $request->validate($this->reglesMission(! $estBrouillon));
+        $validated = FormRequestResolver::validated($request, \App\Http\Requests\Missions\StoreMissionRequest::class);
 
         $profilIds = $validated['participant_profil_ids'];
         $this->asserterMissionnairesAutorises($user, $profilIds);
 
-        $n1Id = $this->resoudreN1ValidateurId($user);
+        $n1Id = $this->missionAccess->resoudreN1ValidateurId($user);
         $beneficiaireId = $this->premierUserIdDepuisProfils($profilIds);
         $sitesPayload = $this->preparerSitesMissionPayload($validated['sites_mission']);
         $descriptionsSites = $this->validerDescriptionsSites(
@@ -2526,16 +2050,16 @@ class MissionController extends Controller
         }
         $mission->load($relations);
 
-        $estParticipant = $this->estParticipant($user, $mission);
+        $estParticipant = $this->missionAccess->estParticipant($user, $mission);
 
-        $peutConsulter = $this->missionVisiblePourUtilisateur($user, $mission);
+        $peutConsulter = $this->missionAccess->missionVisiblePourUtilisateur($user, $mission);
 
         if (! $peutConsulter) {
             abort(403, 'Vous n’avez pas accès à cette mission.');
         }
 
-        $peutTraiter = $this->peutTraiterEtapeCourante($user, $mission);
-        $consultationSeule = ($estParticipant && ! $this->estDemandeur($user, $mission)) || $user->isAudit();
+        $peutTraiter = $this->missionAccess->peutTraiterEtapeCourante($user, $mission);
+        $consultationSeule = ($estParticipant && ! $this->missionAccess->estDemandeur($user, $mission)) || $user->isAudit();
 
         $afficherDetailsLogistique = $this->peutVoirTousDetailsLogistique($user);
         $afficherCommentaireFacilities = ($user->isLogistique() || $user->isFacilities()) && ! $peutVoirHistorique;
@@ -2578,12 +2102,12 @@ class MissionController extends Controller
             'afficherDetailsLogistique' => $afficherDetailsLogistique,
             'afficherCommentaireFacilities' => $afficherCommentaireFacilities,
             'authUserId' => $user->id,
-            'isOwner' => $this->estDemandeur($user, $mission),
+            'isOwner' => $this->missionAccess->estDemandeur($user, $mission),
             'canEditDemande' => $this->demandeurPeutModifierDemande($user, $mission),
             'canModifierDemandeN1' => $this->n1PeutModifierDemande($user, $mission),
             'isParticipant' => $estParticipant,
             'isConsultationSeule' => $consultationSeule,
-            'isN1' => $this->estN1Validateur($user, $mission),
+            'isN1' => $this->missionAccess->estN1Validateur($user, $mission),
             'isAudit' => $user->isAudit(),
             'canValidateN1' => $mission->current_step === Mission::STEP_ATTENTE_N1 && $peutTraiter,
             'canValidateDga' => $mission->current_step === Mission::STEP_ATTENTE_DGA && $peutTraiter && $user->isDga(),
@@ -2596,26 +2120,26 @@ class MissionController extends Controller
                 ->exists(),
             'canPrintFicheValidation' => $this->peutImprimerFicheValidation($user, $mission),
             'canValidateFacilities' => $mission->current_step === Mission::STEP_ATTENTE_FACILITIES && $peutTraiter,
-            'canValidateRhLogistique' => $this->estEtapeRh($mission) && $peutTraiter && $this->peutValiderRh($user),
-            'canPreviewOrdre' => $this->estEtapeRh($mission) && $peutTraiter && $this->peutValiderRh($user),
-            'canPreviewOrdreProlongation' => $this->estEtapeRh($mission) && $peutTraiter && $this->peutValiderRh($user)
+            'canValidateRhLogistique' => $this->estEtapeRh($mission) && $peutTraiter && $this->missionAccess->peutValiderRh($user),
+            'canPreviewOrdre' => $this->estEtapeRh($mission) && $peutTraiter && $this->missionAccess->peutValiderRh($user),
+            'canPreviewOrdreProlongation' => $this->estEtapeRh($mission) && $peutTraiter && $this->missionAccess->peutValiderRh($user)
                 && $this->estProlongationEnAttenteSignature($mission),
             'canSignerRrh' => $mission->current_step === Mission::STEP_ATTENTE_SIGNATURE_RRH && $peutTraiter && $user->isResponsableRh(),
-            'canActionner' => $peutTraiter && ! $user->isAudit() && ! ($estParticipant && ! $this->estDemandeur($user, $mission)),
+            'canActionner' => $peutTraiter && ! $user->isAudit() && ! ($estParticipant && ! $this->missionAccess->estDemandeur($user, $mission)),
             'canDownloadPdf' => $this->peutTelechargerPdfOrdre($user, $mission, $estParticipant),
             'canVoirOrdreProlongationPdf' => $this->peutVoirPdfOrdreProlongation($user, $mission, $estParticipant),
             'prolongationEnCours' => $this->estProlongationEnAttenteSignature($mission),
             'canVoirHistorique' => $peutVoirHistorique,
             'canSoumettreRapport' => $mission->current_step === Mission::STEP_ATTENTE_RAPPORT
-                && $this->estMissionnaire($user, $mission)
+                && $this->missionAccess->estMissionnaire($user, $mission)
                 && $mission->rapport_soumis_at === null,
             'canValiderRapport' => $mission->current_step === Mission::STEP_ATTENTE_VALIDATION_RAPPORT
-                && $this->estDemandeur($user, $mission),
+                && $this->missionAccess->estDemandeur($user, $mission),
             'canModifierDuree' => $this->peutModifierDureeMission($user, $mission),
-            'canValiderFinance' => $this->peutValiderLogistiqueFinance($user, $mission),
+            'canValiderFinance' => $this->missionAccess->peutValiderLogistiqueFinance($user, $mission),
             'financeLogistiqueValidee' => $mission->finance_logistique_validee_at !== null,
             'canVoirRapportPdf' => $mission->rapport_pdf_path !== null
-                && ($this->estDemandeur($user, $mission) || $estParticipant || $user->isAdmin() || $user->isAudit()),
+                && ($this->missionAccess->estDemandeur($user, $mission) || $estParticipant || $user->isAdmin() || $user->isAudit()),
             'sitesCatalog' => MissionSites::catalog(),
             'signataireNomDefaut' => $this->nomSignatairePourUser($user),
             'rapportSections' => MissionRapport::sections(),
@@ -2631,18 +2155,13 @@ class MissionController extends Controller
     {
         $user = $request->user();
 
-        if ($mission->current_step !== Mission::STEP_ATTENTE_N1 || ! $this->peutTraiterEtapeCourante($user, $mission)) {
+        if ($mission->current_step !== Mission::STEP_ATTENTE_N1 || ! $this->missionAccess->peutTraiterEtapeCourante($user, $mission)) {
             abort(403, 'Cette mission n’est plus à l’étape N+1 ou vous n’êtes pas habilité à la traiter.');
         }
 
         $validationCombinee = $this->dgaValideN1EtDgaCombine($mission, $user);
 
-        $validated = $request->validate([
-            'commentaire' => ['nullable', 'string', 'max:2000'],
-            'signature' => $validationCombinee
-                ? ['required', 'string', 'max:500000', 'regex:/^data:image\/(png|jpe?g|webp);base64,/']
-                : $this->reglesSignatureMission(),
-        ]);
+        $validated = FormRequestResolver::validated($request, \App\Http\Requests\Missions\ValiderMissionN1Request::class);
 
         $signature = $validated['signature'] ?? null;
         $commentaire = $validated['commentaire']
@@ -2720,12 +2239,9 @@ class MissionController extends Controller
             abort(403, 'Cette mission n’est plus à l’étape DGA ou vous n’êtes pas habilité à la traiter.');
         }
 
-        $validated = $request->validate([
-            'commentaire' => ['nullable', 'string', 'max:2000'],
-            'signature' => ['required', 'string', 'max:500000', 'regex:/^data:image\/(png|jpe?g|webp);base64,/'],
-        ]);
+        $validated = FormRequestResolver::validated($request, \App\Http\Requests\Missions\ValiderMissionSignatureRequest::class);
 
-        $validationCombinee = $this->estDemandeur($user, $mission);
+        $validationCombinee = $this->missionAccess->estDemandeur($user, $mission);
         $commentaireCombine = 'Validation N+1 et DGA combinée (DGA = demandeur).';
 
         DB::beginTransaction();
@@ -2785,10 +2301,7 @@ class MissionController extends Controller
             abort(403, 'Cette mission n’est plus à l’étape DG ou vous n’êtes pas habilité à la traiter.');
         }
 
-        $validated = $request->validate([
-            'commentaire' => ['nullable', 'string', 'max:2000'],
-            'signature' => ['required', 'string', 'max:500000', 'regex:/^data:image\/(png|jpe?g|webp);base64,/'],
-        ]);
+        $validated = FormRequestResolver::validated($request, \App\Http\Requests\Missions\ValiderMissionSignatureRequest::class);
 
         DB::beginTransaction();
         try {
@@ -2830,7 +2343,7 @@ class MissionController extends Controller
     /** Niveau 3 — Facilities (logistique par chauffeur et transport autonome) */
     public function marquerPriseEnChargeFacilities(Request $request, Mission $mission): RedirectResponse
     {
-        if ($mission->current_step !== Mission::STEP_ATTENTE_FACILITIES || ! $this->peutTraiterEtapeCourante($request->user(), $mission)) {
+        if ($mission->current_step !== Mission::STEP_ATTENTE_FACILITIES || ! $this->missionAccess->peutTraiterEtapeCourante($request->user(), $mission)) {
             abort(403, 'Cette mission n’est plus à l’étape Facilities ou vous n’êtes pas habilité à la traiter.');
         }
 
@@ -2844,42 +2357,7 @@ class MissionController extends Controller
             ]);
         }
 
-        $regles = [
-            'chauffeurs_logistique' => ['present', 'array'],
-            'missionnaires_autonomes' => ['required', 'array', 'size:'.$nbMissionnaires],
-            'missionnaires_autonomes.*.participant_id' => ['required', 'integer', Rule::in($participantIds)],
-            'missionnaires_autonomes.*.logement' => ['nullable', 'string', 'max:255'],
-            'missionnaires_autonomes.*.per_diem' => ['nullable', 'numeric', 'min:0'],
-            'missionnaires_autonomes.*.prix_transport' => ['nullable', 'numeric', 'min:0'],
-            'missionnaires_autonomes.*.prix_logement' => ['nullable', 'numeric', 'min:0'],
-            'missionnaires_autonomes.*.autres_frais' => ['nullable', 'numeric', 'min:0'],
-            'missionnaires_autonomes.*.logistique_sites' => ['nullable', 'array'],
-            'missionnaires_autonomes.*.logistique_sites.*.site' => ['required', 'string'],
-            'missionnaires_autonomes.*.logistique_sites.*.nuits' => ['nullable', 'integer', 'min:0'],
-            'missionnaires_autonomes.*.logistique_sites.*.prix_nuit' => ['nullable', 'numeric', 'min:0'],
-            'missionnaires_autonomes.*.logistique_sites.*.jours' => ['nullable', 'integer', 'min:0'],
-            'missionnaires_autonomes.*.logistique_sites.*.prix_journalier' => ['nullable', 'numeric', 'min:0'],
-            'missionnaires_autonomes.*.logistique_sites.*.phase' => ['nullable', 'string'],
-            'missionnaires_autonomes.*.logistique_sites.*.verrouille' => ['nullable', 'boolean'],
-            'commentaire' => ['nullable', 'string', 'max:2000'],
-        ];
-
-        if ($request->input('chauffeurs_logistique', []) !== []) {
-            $regles += [
-                'chauffeurs_logistique.*.chauffeur_selection' => ['required', 'string', 'regex:/^(user|profil)-\d+$/'],
-                'chauffeurs_logistique.*.participant_ids' => ['required', 'array', 'min:1'],
-                'chauffeurs_logistique.*.participant_ids.*' => ['integer', Rule::in($participantIds)],
-                'chauffeurs_logistique.*.vehicule' => ['nullable', 'string', 'max:255'],
-                'chauffeurs_logistique.*.logement' => ['nullable', 'string', 'max:255'],
-                'chauffeurs_logistique.*.jours' => ['nullable', 'integer', 'min:0'],
-                'chauffeurs_logistique.*.per_diem' => ['nullable', 'numeric', 'min:0'],
-                'chauffeurs_logistique.*.prix_carburant' => ['nullable', 'numeric', 'min:0'],
-                'chauffeurs_logistique.*.prix_logement' => ['nullable', 'numeric', 'min:0'],
-                'chauffeurs_logistique.*.autres_frais' => ['nullable', 'numeric', 'min:0'],
-            ];
-        }
-
-        $validated = $request->validate($regles);
+        $validated = FormRequestResolver::validated($request, \App\Http\Requests\Missions\TraiterFacilitiesMissionRequest::class);
 
         $assignations = collect($validated['chauffeurs_logistique'])
             ->flatMap(fn (array $bloc) => collect($bloc['participant_ids'])->map(fn ($id) => (int) $id));
@@ -3083,17 +2561,15 @@ class MissionController extends Controller
     {
         $user = $request->user();
 
-        if (! $this->peutValiderRh($user)) {
+        if (! $this->missionAccess->peutValiderRh($user)) {
             abort(403, 'Accès réservé au personnel des Ressources Humaines.');
         }
 
-        if (! $this->estEtapeRh($mission) || ! $this->peutTraiterEtapeCourante($user, $mission)) {
+        if (! $this->estEtapeRh($mission) || ! $this->missionAccess->peutTraiterEtapeCourante($user, $mission)) {
             abort(403, 'Cette mission n’est plus à l’étape de validation RH.');
         }
 
-        $validated = $request->validate([
-            'commentaire' => ['nullable', 'string', 'max:2000'],
-        ]);
+        $validated = FormRequestResolver::validated($request, \App\Http\Requests\Missions\CommentaireMissionRequest::class);
 
         $missionnairesSansChauffeur = $this->missionnairesMission($mission)
             ->filter(fn (MissionParticipant $p) => $p->besoin_chauffeur && ! $p->chauffeur_id && ! $p->chauffeur_profil_id);
@@ -3156,7 +2632,7 @@ class MissionController extends Controller
             MissionNotificationService::notifyResponsableRhPourSignature($mission, $user);
             MissionNotificationService::notifyDemandeurChangementEtape(
                 $mission,
-                $this->libelleEtapeMission($mission),
+                $this->missionAccess->libelleEtapeMission($mission),
             );
             $mission->update(['last_reminder_at' => null]);
 
@@ -3196,7 +2672,7 @@ class MissionController extends Controller
             abort(403, 'Accès réservé au Responsable des Ressources Humaines.');
         }
 
-        if ($mission->current_step !== Mission::STEP_ATTENTE_SIGNATURE_RRH || ! $this->peutTraiterEtapeCourante($user, $mission)) {
+        if ($mission->current_step !== Mission::STEP_ATTENTE_SIGNATURE_RRH || ! $this->missionAccess->peutTraiterEtapeCourante($user, $mission)) {
             abort(403, 'Cette mission n\'est plus en attente de votre signature.');
         }
 
@@ -3214,10 +2690,7 @@ class MissionController extends Controller
             ]);
         }
 
-        $validated = $request->validate([
-            'commentaire' => ['nullable', 'string', 'max:2000'],
-            'signature' => ['required', 'string', 'max:500000', 'regex:/^data:image\/(png|jpe?g|webp);base64,/'],
-        ]);
+        $validated = FormRequestResolver::validated($request, \App\Http\Requests\Missions\ValiderMissionSignatureRequest::class);
 
         $signature = $this->optimiserSignatureImage($validated['signature']);
 
@@ -3257,7 +2730,7 @@ class MissionController extends Controller
                 return $this->redirectApresActionEtape(
                     Mission::STEP_ATTENTE_SIGNATURE_RRH,
                     'success',
-                    'Ordre de prolongation signé. La mission reprend à l\'étape « '.$this->libelleEtapeMission($mission->fresh()).' ».',
+                    'Ordre de prolongation signé. La mission reprend à l\'étape « '.$this->missionAccess->libelleEtapeMission($mission->fresh()).' ».',
                     $user,
                 );
             }
@@ -3316,16 +2789,13 @@ class MissionController extends Controller
     {
         $user = $request->user();
 
-        $validated = $request->validate([
-            'commentaire' => ['required', 'string', 'min:5', 'max:1000'],
-            'destination_renvoi' => ['nullable', 'in:facilities,demandeur'],
-        ]);
+        $validated = FormRequestResolver::validated($request, \App\Http\Requests\Missions\RenvoyerMissionRequest::class);
 
-        if ($this->peutValiderLogistiqueFinance($user, $mission)) {
+        if ($this->missionAccess->peutValiderLogistiqueFinance($user, $mission)) {
             return $this->executerRenvoiFinanceLogistique($mission, $user, $validated);
         }
 
-        if (! $this->peutTraiterEtapeCourante($user, $mission)) {
+        if (! $this->missionAccess->peutTraiterEtapeCourante($user, $mission)) {
             abort(403, 'Cette mission n’est plus à votre étape de validation.');
         }
 
@@ -3406,13 +2876,11 @@ class MissionController extends Controller
     {
         $user = $request->user();
 
-        if (! $this->peutTraiterEtapeCourante($user, $mission)) {
+        if (! $this->missionAccess->peutTraiterEtapeCourante($user, $mission)) {
             abort(403, 'Cette mission n’est plus à votre étape de validation.');
         }
 
-        $validated = $request->validate([
-            'commentaire' => ['required', 'string', 'min:5'],
-        ]);
+        $validated = FormRequestResolver::validated($request, \App\Http\Requests\Missions\RejeterMissionRequest::class);
 
         $etapeActuelle = $mission->current_step;
 
@@ -3450,7 +2918,7 @@ class MissionController extends Controller
     {
         $user = $request->user();
 
-        if (! $this->peutSignerRrh($user)) {
+        if (! $this->missionAccess->peutSignerRrh($user)) {
             abort(403, 'Accès réservé au Responsable des Ressources Humaines.');
         }
 
@@ -3472,7 +2940,7 @@ class MissionController extends Controller
             ->paginate(20)
             ->withQueryString();
 
-        $this->appliquerEnrichissementListeValidation($missions, $user);
+        $this->missionAccess->appliquerEnrichissementListeValidation($missions, $user);
 
         return Inertia::render('Missions/ValidationSignatureRrh', [
             'missions' => $missions,
@@ -3484,7 +2952,7 @@ class MissionController extends Controller
     {
         $user = $request->user();
 
-        if (! $this->peutValiderRh($user)) {
+        if (! $this->missionAccess->peutValiderRh($user)) {
             abort(403, 'Accès réservé au personnel des Ressources Humaines.');
         }
 
@@ -3514,8 +2982,8 @@ class MissionController extends Controller
                 ->whereNull('chauffeur_id')
                 ->whereNull('chauffeur_profil_id')
                 ->count());
-            $mission->setAttribute('validation_etat', $this->determinerEtatListeValidation($mission, $user));
-            $mission->setAttribute('etape_libelle', $this->libelleEtapeMission($mission));
+            $mission->setAttribute('validation_etat', $this->missionAccess->determinerEtatListeValidation($mission, $user));
+            $mission->setAttribute('etape_libelle', $this->missionAccess->libelleEtapeMission($mission));
 
             return $mission;
         });
@@ -3539,7 +3007,7 @@ class MissionController extends Controller
             abort(403, 'Accès réservé aux validateurs N+1 ou DGA.');
         }
 
-        $profilId = $this->trouverProfilPourUser($user)?->id;
+        $profilId = $this->missionAccess->trouverProfilPourUser($user)?->id;
 
         $missionsQuery = Mission::with(['demandeur', 'logs' => fn ($q) => $q->latest()->limit(1)])
             ->where(function ($query) use ($user, $profilId) {
@@ -3550,7 +3018,7 @@ class MissionController extends Controller
 
                             if ($user->isDga()) {
                                 $inner->where(function ($q) use ($user) {
-                                    $this->contraindreMissionsEnAttenteValidationDga($q, $user);
+                                    $this->missionAccess->contraindreMissionsEnAttenteValidationDga($q, $user);
                                 });
                                 $premierFiltre = false;
                             }
@@ -3602,7 +3070,7 @@ class MissionController extends Controller
             return $mission;
         });
 
-        $this->appliquerEnrichissementListeValidation($missions, $user);
+        $this->missionAccess->appliquerEnrichissementListeValidation($missions, $user);
 
         return Inertia::render('Missions/ValidationDga', [
             'missions' => $missions,
@@ -3636,7 +3104,7 @@ class MissionController extends Controller
             ->paginate(20)
             ->withQueryString();
 
-        $this->appliquerEnrichissementListeValidation($missions, $user);
+        $this->missionAccess->appliquerEnrichissementListeValidation($missions, $user);
 
         return Inertia::render('Missions/ValidationMd', [
             'missions' => $missions,
@@ -3671,7 +3139,7 @@ class MissionController extends Controller
             ->paginate(20)
             ->withQueryString();
 
-        $this->appliquerEnrichissementListeValidation($missions, $user);
+        $this->missionAccess->appliquerEnrichissementListeValidation($missions, $user);
 
         return Inertia::render('Missions/ValidationFacilitiesList', [
             'missions' => $missions,
@@ -3716,19 +3184,6 @@ class MissionController extends Controller
         return $cible;
     }
 
-    private function missionEligibleValidationFinanceLogistique(Mission $mission): bool
-    {
-        return $mission->current_step === Mission::STEP_ATTENTE_FINANCE
-            && $mission->total_logistique !== null
-            && (float) $mission->total_logistique > 0
-            && $mission->finance_logistique_validee_at === null;
-    }
-
-    private function peutValiderLogistiqueFinance(User $user, Mission $mission): bool
-    {
-        return $user->isFinance()
-            && $this->missionEligibleValidationFinanceLogistique($mission);
-    }
 
     /**
      * @param  array{commentaire: string, destination_renvoi?: string|null}  $validated
@@ -3778,17 +3233,6 @@ class MissionController extends Controller
         }
     }
 
-    private function reinitialiserValidationFinanceLogistique(Mission $mission): void
-    {
-        if ($mission->finance_logistique_validee_at === null && $mission->finance_logistique_validee_par === null) {
-            return;
-        }
-
-        $mission->update([
-            'finance_logistique_validee_at' => null,
-            'finance_logistique_validee_par' => null,
-        ]);
-    }
 
     public function vueFinance(Request $request): Response
     {
@@ -3813,7 +3257,7 @@ class MissionController extends Controller
 
         $missions->getCollection()->transform(function (Mission $mission) {
             $mission->setAttribute('validation_etat', 'a_traiter');
-            $mission->setAttribute('etape_libelle', $this->libelleEtapeMission($mission));
+            $mission->setAttribute('etape_libelle', $this->missionAccess->libelleEtapeMission($mission));
 
             return $mission;
         });
@@ -3975,13 +3419,11 @@ class MissionController extends Controller
     {
         $user = $request->user();
 
-        if (! $this->peutValiderLogistiqueFinance($user, $mission)) {
+        if (! $this->missionAccess->peutValiderLogistiqueFinance($user, $mission)) {
             abort(403, 'Cette mission n\'est pas en attente de validation Finance.');
         }
 
-        $validated = $request->validate([
-            'commentaire' => ['nullable', 'string', 'max:2000'],
-        ]);
+        $validated = FormRequestResolver::validated($request, \App\Http\Requests\Missions\CommentaireMissionRequest::class);
 
         DB::beginTransaction();
         try {
@@ -4058,7 +3500,7 @@ class MissionController extends Controller
             $mission->load(['missionParticipants' => fn ($q) => $q->where('role_dans_mission', 'missionnaire')]);
         }
 
-        $profilId = $this->trouverProfilPourUser($user)?->id;
+        $profilId = $this->missionAccess->trouverProfilPourUser($user)?->id;
 
         return (float) $mission->missionParticipants
             ->filter(function (MissionParticipant $participant) use ($user, $profilId) {
@@ -4082,7 +3524,7 @@ class MissionController extends Controller
      */
     private function queryMissionsRecapMissionnaire(User $user, Carbon $dateDebut, Carbon $dateFin)
     {
-        $profilId = $this->trouverProfilPourUser($user)?->id;
+        $profilId = $this->missionAccess->trouverProfilPourUser($user)?->id;
 
         return Mission::query()
             ->where('current_step', Mission::STEP_CLOTUREE)
@@ -4693,11 +4135,11 @@ class MissionController extends Controller
     {
         $user = $request->user();
 
-        if (! $this->peutValiderRh($user)) {
+        if (! $this->missionAccess->peutValiderRh($user)) {
             abort(403, 'Accès réservé au personnel des Ressources Humaines.');
         }
 
-        if (! $this->estEtapeRh($mission) || ! $this->peutTraiterEtapeCourante($user, $mission)) {
+        if (! $this->estEtapeRh($mission) || ! $this->missionAccess->peutTraiterEtapeCourante($user, $mission)) {
             abort(403, 'L\'aperçu de l\'ordre de mission n\'est disponible qu\'à l\'étape de validation RH post-logistique.');
         }
 
@@ -4718,8 +4160,8 @@ class MissionController extends Controller
             ])
             ->orderByDesc('updated_at');
 
-        if (! $this->utilisateurAVisibiliteMissionsComplete($user)) {
-            $this->appliquerFiltreMissionsVisiblesUtilisateur($query, $user, false);
+        if (! $this->missionAccess->utilisateurAVisibiliteMissionsComplete($user)) {
+            $this->missionAccess->appliquerFiltreMissionsVisiblesUtilisateur($query, $user, false);
         }
 
         $this->appliquerFiltreNumeroMission($query, $request);
@@ -4732,55 +4174,15 @@ class MissionController extends Controller
         ]);
     }
 
-    private const NB_MAX_PIECES_JOINTES_RAPPORT = 10;
-
-    private const TAILLE_MAX_PIECE_JOINTE_RAPPORT_KO = 10240;
-
     private const TAILLE_MAX_TOTAL_PIECES_JOINTES_RAPPORT = 50 * 1024 * 1024;
 
-    /**
-     * @return array<int, string>
-     */
-    private function extensionsPiecesJointesRapport(): array
-    {
-        return [
-            'pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt', 'csv', 'rtf',
-            'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp',
-            'mp4', 'mov', 'avi', 'mkv', 'webm',
-            'zip',
-        ];
-    }
-
-    /**
-     * @return array<int, string>
-     */
-    private function reglesPiecesJointesRapport(): array
-    {
-        return [
-            'nullable',
-            'array',
-            'max:'.self::NB_MAX_PIECES_JOINTES_RAPPORT,
-        ];
-    }
-
-    /**
-     * @return array<int, string>
-     */
-    private function regleFichierPieceJointeRapport(): array
-    {
-        return [
-            'file',
-            'max:'.self::TAILLE_MAX_PIECE_JOINTE_RAPPORT_KO,
-            'mimes:'.implode(',', $this->extensionsPiecesJointesRapport()),
-        ];
-    }
 
     private function peutConsulterRapportMission(User $user, Mission $mission): bool
     {
         return $user->isAdmin()
             || $user->isAudit()
-            || $this->estDemandeur($user, $mission)
-            || $this->estParticipant($user, $mission);
+            || $this->missionAccess->estDemandeur($user, $mission)
+            || $this->missionAccess->estParticipant($user, $mission);
     }
 
     private function nomFichierPieceJointeSecurise(string $nomOriginal): string
@@ -4851,7 +4253,7 @@ class MissionController extends Controller
     {
         $user = $request->user();
 
-        if ($mission->current_step !== Mission::STEP_ATTENTE_RAPPORT || ! $this->estMissionnaire($user, $mission)) {
+        if ($mission->current_step !== Mission::STEP_ATTENTE_RAPPORT || ! $this->missionAccess->estMissionnaire($user, $mission)) {
             abort(403, 'Vous n\'êtes pas autorisé à soumettre le rapport de cette mission.');
         }
 
@@ -4864,15 +4266,7 @@ class MissionController extends Controller
             );
         }
 
-        $validated = $request->validate(array_merge(
-            MissionRapport::reglesValidation(),
-            [
-                'signataire_nom' => ['required', 'string', 'max:255'],
-                'signature' => ['required', 'string', 'max:500000', 'regex:/^data:image\/(png|jpe?g|webp);base64,/'],
-                'pieces_jointes' => $this->reglesPiecesJointesRapport(),
-                'pieces_jointes.*' => $this->regleFichierPieceJointeRapport(),
-            ],
-        ));
+        $validated = FormRequestResolver::validated($request, \App\Http\Requests\Missions\SoumettreRapportMissionRequest::class);
 
         $contenuLibre = trim((string) ($validated['contenu'] ?? ''));
         $utiliserQuestions = filter_var($validated['questions_supplementaires'] ?? false, FILTER_VALIDATE_BOOLEAN);
@@ -4948,7 +4342,7 @@ class MissionController extends Controller
             MissionNotificationService::notifyRapportSoumis($mission);
             MissionNotificationService::notifyDemandeurChangementEtape(
                 $mission,
-                $this->libelleEtapeMission($mission),
+                $this->missionAccess->libelleEtapeMission($mission),
             );
             $mission->update(['last_reminder_at' => null]);
 
@@ -4984,13 +4378,11 @@ class MissionController extends Controller
     {
         $user = $request->user();
 
-        if ($mission->current_step !== Mission::STEP_ATTENTE_VALIDATION_RAPPORT || ! $this->estDemandeur($user, $mission)) {
+        if ($mission->current_step !== Mission::STEP_ATTENTE_VALIDATION_RAPPORT || ! $this->missionAccess->estDemandeur($user, $mission)) {
             abort(403, 'Seul le demandeur peut valider le rapport de mission.');
         }
 
-        $validated = $request->validate([
-            'commentaire' => ['nullable', 'string', 'max:2000'],
-        ]);
+        $validated = FormRequestResolver::validated($request, \App\Http\Requests\Missions\CommentaireMissionRequest::class);
 
         DB::beginTransaction();
         try {
@@ -5039,18 +4431,7 @@ class MissionController extends Controller
             abort(403, 'Vous ne pouvez plus modifier la durée de cette mission.');
         }
 
-        $missionnaires = $this->missionnairesMission($mission);
-        $participantIds = $missionnaires->pluck('id')->map(fn ($id) => (int) $id)->all();
-
-        $validated = $request->validate([
-            'date_fin' => ['required', 'date', 'after:'.$mission->date_fin->format('Y-m-d')],
-            'motif' => ['required', 'string', 'min:5', 'max:1000'],
-            'missionnaire_ids' => ['required', 'array', 'min:1'],
-            'missionnaire_ids.*' => ['integer', Rule::in($participantIds)],
-            'sites_prolongation' => ['required', 'array', 'min:1'],
-            'sites_prolongation.*' => ['string', Rule::in(MissionSites::allLabels())],
-            'descriptions_sites_prolongation' => ['nullable', 'array'],
-        ]);
+        $validated = FormRequestResolver::validated($request, \App\Http\Requests\Missions\ProlongerMissionRequest::class);
 
         $descriptionsProlongation = $this->validerDescriptionsSites(
             $validated['sites_prolongation'],
@@ -5239,8 +4620,8 @@ class MissionController extends Controller
     {
         $user = $request->user();
 
-        if (! $this->peutVoirPdfOrdreProlongation($user, $mission, $this->estParticipant($user, $mission))
-            && ! ($this->peutValiderRh($user) && $this->estEtapeRh($mission))
+        if (! $this->peutVoirPdfOrdreProlongation($user, $mission, $this->missionAccess->estParticipant($user, $mission))
+            && ! ($this->missionAccess->peutValiderRh($user) && $this->estEtapeRh($mission))
             && ! ($user->isResponsableRh() && $mission->current_step === Mission::STEP_ATTENTE_SIGNATURE_RRH)) {
             abort(403);
         }
@@ -5274,7 +4655,7 @@ class MissionController extends Controller
     {
         $user = $request->user();
 
-        if (! $this->peutTelechargerPdfOrdre($user, $mission, $this->estParticipant($user, $mission))) {
+        if (! $this->peutTelechargerPdfOrdre($user, $mission, $this->missionAccess->estParticipant($user, $mission))) {
             abort(403, 'Vous n’êtes pas autorisé à consulter cet ordre de mission.');
         }
 
@@ -5337,7 +4718,7 @@ class MissionController extends Controller
         $estModificationN1 = $this->n1PeutModifierDemande($user, $mission);
         $demandeurEffectif = $this->demandeurEffectifPourMission($user, $mission);
 
-        $validated = $request->validate($this->reglesMission(! $estBrouillon));
+        $validated = FormRequestResolver::validated($request, \App\Http\Requests\Missions\UpdateMissionRequest::class);
 
         $profilIds = $validated['participant_profil_ids'];
         $this->asserterMissionnairesAutorises($demandeurEffectif, $profilIds);
@@ -5401,7 +4782,7 @@ class MissionController extends Controller
     {
         $user = $request->user();
 
-        if (! $this->estDemandeur($user, $mission)) {
+        if (! $this->missionAccess->estDemandeur($user, $mission)) {
             abort(403);
         }
 

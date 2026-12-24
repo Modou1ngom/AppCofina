@@ -8,6 +8,7 @@ use App\Models\Filiale;
 use App\Models\Profil;
 use App\Models\User;
 use App\Support\ProfilExcelImport;
+use App\Support\StructureTableau;
 use Carbon\Carbon;
 
 class ProfilBulkImportService
@@ -96,12 +97,11 @@ class ProfilBulkImportService
                 continue;
             }
 
-            $matricule = isset($mappedColumns['matricule'])
+            $matriculeFichier = isset($mappedColumns['matricule'])
                 ? ProfilExcelImport::cellToString($row[$mappedColumns['matricule']] ?? '')
                 : '';
-            $matricule = $matricule !== '' ? $matricule : null;
+            $matriculeFichier = $matriculeFichier !== '' ? $matriculeFichier : null;
             $matriculeSirh = $this->optionalCell($row, $mappedColumns, 'matricule_sirh');
-            [$matricule, $matriculeSirh] = $this->alignMatriculeAndSirh($matricule, $matriculeSirh);
 
             $excludeFromEmailScan = array_values(array_filter([
                 $mappedColumns['nom'] ?? null,
@@ -115,15 +115,20 @@ class ProfilBulkImportService
                 $mappedColumns,
                 $prenom,
                 $nom,
-                $matricule,
+                $matriculeFichier,
                 $excludeFromEmailScan
             );
 
-            if ($matricule === null) {
+            $existingProfil = $this->findExistingProfil($matriculeFichier, $matriculeSirh, $email, $prenom, $nom);
+
+            $matriculeActuel = $existingProfil !== null ? trim((string) $existingProfil->matricule) : '';
+            if ($matriculeActuel !== '') {
+                $matricule = $matriculeActuel;
+            } elseif ($matriculeFichier !== null) {
+                $matricule = $matriculeFichier;
+            } else {
                 $matricule = $this->nextAutoMatricule();
             }
-
-            $existingProfil = $this->findExistingProfil($matricule, $matriculeSirh, $email, $prenom, $nom);
 
             $matriculeOwnerId = $this->profilIdByMatricule[strtoupper($matricule)] ?? null;
             if ($matriculeOwnerId !== null && ($existingProfil === null || (int) $matriculeOwnerId !== (int) $existingProfil->id)) {
@@ -211,7 +216,6 @@ class ProfilBulkImportService
                 'prenom' => $prenom,
                 'matricule' => $matricule,
                 'telephone' => $this->optionalCell($row, $mappedColumns, 'telephone'),
-                'fonction' => $this->optionalCell($row, $mappedColumns, 'fonction'),
                 'departement' => $departement,
                 'site' => $site,
                 'numero_compte' => $this->optionalCell($row, $mappedColumns, 'numero_compte'),
@@ -279,6 +283,19 @@ class ProfilBulkImportService
                 if ($value !== null) {
                     $attributes[$textKey] = $value;
                 }
+            }
+
+            if (isset($attributes['mode_travail'])) {
+                $attributes['mode_travail'] = Profil::normaliserModeTravail($attributes['mode_travail']) ?? $attributes['mode_travail'];
+            }
+
+            if (isset($attributes['statut_professionnel'])) {
+                $attributes['statut_professionnel'] = Profil::normaliserStatutProfessionnel($attributes['statut_professionnel']) ?? $attributes['statut_professionnel'];
+            }
+
+            $fonction = $attributes['poste_rec'] ?? $this->optionalCell($row, $mappedColumns, 'fonction');
+            if (is_string($fonction) && trim($fonction) !== '') {
+                $attributes['fonction'] = trim($fonction);
             }
 
             $genre = $this->optionalGenre($row, $mappedColumns);
@@ -447,20 +464,6 @@ class ProfilBulkImportService
         }
 
         return $profilId ? Profil::query()->find($profilId) : null;
-    }
-
-    /**
-     * @return array{0: ?string, 1: ?string}
-     */
-    private function alignMatriculeAndSirh(?string $matricule, ?string $matriculeSirh): array
-    {
-        if ($matricule !== null && $matriculeSirh !== null
-            && preg_match('/^\d+$/', $matricule) === 1
-            && preg_match('/^M\d+$/i', $matriculeSirh) === 1) {
-            return [$matriculeSirh, $matricule];
-        }
-
-        return [$matricule, $matriculeSirh];
     }
 
     private function indexMatriculeAliases(string $value, int $profilId): void
@@ -741,8 +744,9 @@ class ProfilBulkImportService
             return null;
         }
 
-        $key = strtoupper($site);
-        if (isset($this->agenceCache[$key])) {
+        $this->preparerAgences();
+        $key = StructureTableau::cleLieu($site);
+        if ($key !== '' && isset($this->agenceCache[$key])) {
             return $this->agenceCache[$key]->nom;
         }
 
@@ -759,9 +763,29 @@ class ProfilBulkImportService
             $agence->update(['filiale_id' => $filialeId]);
         }
 
-        $this->agenceCache[$key] = $agence;
+        if ($key !== '') {
+            $this->agenceCache[$key] = $agence;
+        }
 
         return $agence->nom;
+    }
+
+    private function preparerAgences(): void
+    {
+        if ($this->agenceCache !== []) {
+            return;
+        }
+
+        foreach (Agence::query()->orderBy('id')->get() as $agence) {
+            $cle = StructureTableau::cleLieu($agence->nom);
+            if ($cle !== '' && ! isset($this->agenceCache[$cle])) {
+                $this->agenceCache[$cle] = $agence;
+            }
+        }
+
+        if ($this->agenceCache === []) {
+            $this->agenceCache[''] = new Agence;
+        }
     }
 
     /**

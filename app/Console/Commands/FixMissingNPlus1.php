@@ -6,7 +6,6 @@ use App\Models\Profil;
 use App\Models\Departement;
 use Illuminate\Console\Command;
 use Maatwebsite\Excel\Facades\Excel;
-use Illuminate\Support\Facades\DB;
 
 class FixMissingNPlus1 extends Command
 {

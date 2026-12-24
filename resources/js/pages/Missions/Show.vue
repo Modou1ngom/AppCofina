@@ -12,6 +12,11 @@ import type { MissionSitesCatalog } from '@/lib/missionSites';
 import { missionPageBgCompact, missionCard, missionInfoTileSky, missionSectionSky, missionSectionViolet } from '@/lib/missionPastel';
 import { AlertTriangle, ArrowLeft, Briefcase, CheckCircle2, DollarSign, Download, FileText, History, Info, Paperclip, PenLine, Printer, ShieldAlert, Stamp, Upload, X, XCircle } from 'lucide-vue-next';
 
+import { useAppDialog } from '@/composables/useAppDialog';
+
+
+const { confirmer: confirmerDialogue, alerter } = useAppDialog();
+
 interface Log {
     id: number;
     action: string;
@@ -234,20 +239,20 @@ const tailleTotaleFichiersSelectionnes = computed(() =>
     fichiersSelectionnes.value.reduce((total, fichier) => total + fichier.size, 0),
 );
 
-const ajouterFichiersRapport = (fileList: FileList | null) => {
+const ajouterFichiersRapport = async (fileList: FileList | null) => {
     if (!fileList) return;
 
     for (const fichier of Array.from(fileList)) {
         if (fichiersSelectionnes.value.length >= NB_MAX_FICHIERS_RAPPORT) {
-            alert(`Vous pouvez joindre au maximum ${NB_MAX_FICHIERS_RAPPORT} fichiers.`);
+            await alerter(`Vous pouvez joindre au maximum ${NB_MAX_FICHIERS_RAPPORT} fichiers.`);
             break;
         }
         if (fichier.size > TAILLE_MAX_FICHIER_RAPPORT) {
-            alert(`« ${fichier.name} » dépasse la taille maximale de 10 Mo.`);
+            await alerter(`« ${fichier.name} » dépasse la taille maximale de 10 Mo.`);
             continue;
         }
         if (tailleTotaleFichiersSelectionnes.value + fichier.size > TAILLE_MAX_TOTAL_FICHIERS_RAPPORT) {
-            alert('La taille totale des pièces jointes ne doit pas dépasser 50 Mo.');
+            await alerter('La taille totale des pièces jointes ne doit pas dépasser 50 Mo.');
             break;
         }
         fichiersSelectionnes.value.push(fichier);
@@ -398,100 +403,100 @@ const preparerAction = (type: 'approbation' | 'renvoi' | 'rejet') => {
     actionForm.destination_renvoi = 'facilities';
 };
 
-const soumettreN1EtDga = () => {
+const soumettreN1EtDga = async () => {
     if (!n1EtDgaForm.signature) {
-        alert('La signature électronique est obligatoire pour traiter N+1 et DGA.');
+        await alerter('La signature électronique est obligatoire pour traiter N+1 et DGA.');
         return;
     }
-    if (!confirm('Confirmer la validation N+1 et DGA avec une seule signature électronique ?')) return;
+    if (!await confirmerDialogue('Confirmer la validation N+1 et DGA avec une seule signature électronique ?')) return;
     n1EtDgaForm.post(`/missions/${props.mission.id}/valider`);
 };
 
-const soumettreDga = () => {
+const soumettreDga = async () => {
     if (!dgaForm.signature) {
-        alert('La signature électronique est obligatoire pour la validation DGA.');
+        await alerter('La signature électronique est obligatoire pour la validation DGA.');
         return;
     }
     const msg = props.validationN1EtDgaCombinee
         ? 'Confirmer la validation N+1 et DGA avec une seule signature électronique ?'
         : 'Confirmer la validation DGA avec signature électronique ?';
-    if (!confirm(msg)) return;
+    if (!await confirmerDialogue(msg)) return;
     dgaForm.post(`/missions/${props.mission.id}/valider-dga`);
 };
 
-const soumettreMd = () => {
+const soumettreMd = async () => {
     if (!mdForm.signature) {
-        alert('La signature électronique est obligatoire pour le Directeur Général.');
+        await alerter('La signature électronique est obligatoire pour le Directeur Général.');
         return;
     }
-    if (!confirm('Confirmer la signature DG ? La fiche COFINA sera imprimable et la mission partira vers Facilities.')) return;
+    if (!await confirmerDialogue('Confirmer la signature DG ? La fiche COFINA sera imprimable et la mission partira vers Facilities.')) return;
     mdForm.post(`/missions/${props.mission.id}/valider-md`);
 };
 
-const soumettreGenerationOrdre = () => {
-    if (!confirm('Confirmer la génération des ordres de mission ? Ils seront transmis au Responsable RH pour signature.')) return;
+const soumettreGenerationOrdre = async () => {
+    if (!await confirmerDialogue('Confirmer la génération des ordres de mission ? Ils seront transmis au Responsable RH pour signature.')) return;
     rhLogistiqueForm.post(`/missions/${props.mission.id}/valider-rh-logistique`);
 };
 
-const soumettreSignatureRrh = () => {
+const soumettreSignatureRrh = async () => {
     if (!rrhForm.signature) {
-        alert('La signature électronique est obligatoire pour le Responsable RH.');
+        await alerter('La signature électronique est obligatoire pour le Responsable RH.');
         return;
     }
-    if (!confirm('Confirmer la signature électronique des ordres de mission ? Les missionnaires et chauffeurs seront notifiés.')) return;
+    if (!await confirmerDialogue('Confirmer la signature électronique des ordres de mission ? Les missionnaires et chauffeurs seront notifiés.')) return;
     rrhForm.post(`/missions/${props.mission.id}/signer-ordre-rrh`);
 };
 
-const soumettreRapport = () => {
+const soumettreRapport = async () => {
     const hasContenu = (rapportForm.contenu ?? '').trim().length > 0;
     const hasQuestions = Object.values(rapportForm.reponses ?? {}).some((v) => String(v ?? '').trim().length > 0);
     const hasFichiers = fichiersSelectionnes.value.length > 0;
 
     if (!hasContenu && !hasQuestions && !hasFichiers) {
-        alert('Le rapport ne peut pas être vide : rédigez un compte-rendu, répondez à au moins une question, ou joignez un fichier.');
+        await alerter('Le rapport ne peut pas être vide : rédigez un compte-rendu, répondez à au moins une question, ou joignez un fichier.');
         return;
     }
     if (!rapportForm.signataire_nom.trim()) {
-        alert('Le nom de l\'agent signataire est obligatoire.');
+        await alerter('Le nom de l\'agent signataire est obligatoire.');
         return;
     }
     if (!rapportForm.signature) {
-        alert('La signature électronique est obligatoire.');
+        await alerter('La signature électronique est obligatoire.');
         return;
     }
-    if (!confirm('Soumettre le rapport signé au demandeur pour validation ?')) return;
+    if (!await confirmerDialogue('Soumettre le rapport signé au demandeur pour validation ?')) return;
     rapportForm.pieces_jointes = fichiersSelectionnes.value;
     rapportForm.post(`/missions/${props.mission.id}/rapport`, { forceFormData: true });
 };
 
-const soumettreValidationRapport = () => {
-    if (!confirm('Traiter ce rapport et clôturer officiellement la mission ?')) return;
+const soumettreValidationRapport = async () => {
+    if (!await confirmerDialogue('Traiter ce rapport et clôturer officiellement la mission ?')) return;
     validerRapportForm.post(`/missions/${props.mission.id}/valider-rapport`);
 };
 
-const soumettreValidationFinance = () => {
-    if (!confirm('Valider les dépenses logistiques de cette mission ? Les missionnaires pourront ensuite déposer le rapport.')) return;
+const soumettreValidationFinance = async () => {
+    if (!await confirmerDialogue('Valider les dépenses logistiques de cette mission ? Les missionnaires pourront ensuite déposer le rapport.')) return;
     financeForm.post(`/missions/${props.mission.id}/valider-finance`);
 };
 
-const soumettreModificationDuree = () => {
+const soumettreModificationDuree = async () => {
     if (!dureeForm.motif.trim() || dureeForm.motif.trim().length < 5) {
-        alert('Le motif est obligatoire (5 caractères minimum).');
+        await alerter('Le motif est obligatoire (5 caractères minimum).');
         return;
     }
     if (!dureeForm.missionnaire_ids.length) {
-        alert('Sélectionnez au moins un missionnaire concerné par la prolongation.');
+        await alerter('Sélectionnez au moins un missionnaire concerné par la prolongation.');
         return;
     }
     if (!dureeForm.sites_prolongation.length) {
-        alert('Sélectionnez au moins un site pour la prolongation.');
+        await alerter('Sélectionnez au moins un site pour la prolongation.');
         return;
     }
     if (!dureeForm.date_fin || dureeForm.date_fin <= finInitiale.value) {
-        alert('La date de fin doit être postérieure à la période actuelle.');
+        await alerter('La date de fin doit être postérieure à la période actuelle.');
         return;
     }
-    if (!confirm('Confirmer la prolongation ? Les données logistiques existantes seront conservées. Une saisie complémentaire Facilities sera requise.')) return;
+    if (!await confirmerDialogue('Confirmer la prolongation ? Les données logistiques existantes seront conservées. Une saisie complémentaire Facilities sera requise.')) return;
     dureeForm.post(`/missions/${props.mission.id}/modifier-duree`);
 };
 
@@ -501,9 +506,9 @@ const preparerRenvoiFinance = () => {
     actionForm.destination_renvoi = 'facilities';
 };
 
-const confirmerRenvoiFinance = () => {
+const confirmerRenvoiFinance = async () => {
     if (actionForm.commentaire.trim().length < 5) {
-        alert('Le motif du renvoi doit contenir au moins 5 caractères.');
+        await alerter('Le motif du renvoi doit contenir au moins 5 caractères.');
         return;
     }
     actionForm.post(`/missions/${props.mission.id}/renvoyer`, {
@@ -514,13 +519,13 @@ const confirmerRenvoiFinance = () => {
     });
 };
 
-const soumettreDecision = () => {
+const soumettreDecision = async () => {
     if (!modeAction.value) return;
     if ((modeAction.value === 'renvoi' || modeAction.value === 'rejet') && actionForm.commentaire.trim().length < 5) {
-        alert('Motif obligatoire (5 caractères minimum).');
+        await alerter('Motif obligatoire (5 caractères minimum).');
         return;
     }
-    if (!confirm('Confirmer cette décision ?')) return;
+    if (!await confirmerDialogue('Confirmer cette décision ?')) return;
 
     const routes: Record<string, string> = {
         approbation: `/missions/${props.mission.id}/valider`,
@@ -1335,7 +1340,7 @@ const soumettreDecision = () => {
                 <!-- Historique (rôles IT / Audit uniquement) -->
                 <div v-if="afficherHistorique" class="border-t pt-5">
                     <div class="flex items-center gap-2 font-semibold mb-3"><History class="h-4 w-4" /> Historique</div>
-                    <table class="w-full text-sm border rounded-xl overflow-hidden">
+                    <div class="overflow-x-auto"><table class="w-full min-w-[640px] text-sm border rounded-xl">
                         <thead class="bg-sky-100/70 border-b">
                             <tr>
                                 <th class="p-2 text-left">Agent</th>
@@ -1354,7 +1359,7 @@ const soumettreDecision = () => {
                                 <td class="p-2 text-xs">{{ new Date(log.created_at).toLocaleString('fr-FR') }}</td>
                             </tr>
                         </tbody>
-                    </table>
+                    </table></div>
                 </div>
 
                 <div class="border-t pt-4">

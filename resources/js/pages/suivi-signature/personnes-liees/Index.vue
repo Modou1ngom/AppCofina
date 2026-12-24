@@ -7,6 +7,11 @@ import DataTable, { type Column } from '@/components/DataTable.vue';
 import { Code, Eye, Pencil, Trash2 } from 'lucide-vue-next';
 import { computed, ref } from 'vue';
 
+import { useAppDialog } from '@/composables/useAppDialog';
+
+
+const { confirmer: confirmerDialogue } = useAppDialog();
+
 interface Row {
     id: number;
     numero_client: string | null;
@@ -84,8 +89,8 @@ const tableData = computed(() =>
 
 const breadcrumbs: BreadcrumbItem[] = [{ title: 'Personnes liées — suivi signature', href: '#' }];
 
-const deleteRow = (id: number) => {
-    if (confirm('Supprimer cette fiche ? Les liens avec les staffs seront supprimés.')) {
+const deleteRow = async (id: number) => {
+    if (await confirmerDialogue('Supprimer cette fiche ? Les liens avec les staffs seront supprimés.')) {
         router.delete(`/suivi-signature/personnes-liees/${id}`);
     }
 };

@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Support\ProfilOrganisationSync;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 
@@ -22,12 +23,25 @@ class Departement extends Model
         'actif' => 'boolean',
     ];
 
+    protected static function booted(): void
+    {
+        static::saved(function (Departement $departement): void {
+            ProfilOrganisationSync::rattacherSelonNom('departements', 'departement', 'departement_id', $departement->nom);
+        });
+    }
+
     /**
-     * Relation avec les profils (basée sur le nom du département)
+     * Profils du département : clé étrangère, puis libellé historique.
      */
     public function profils()
     {
-        return Profil::where('departement', $this->nom);
+        return Profil::query()->where(function ($query) {
+            $query->where('departement_id', $this->id)
+                ->orWhere(function ($sansCle) {
+                    $sansCle->whereNull('departement_id')
+                        ->where('departement', $this->nom);
+                });
+        });
     }
 
     /**
@@ -41,5 +55,10 @@ class Departement extends Model
     public function directionRattachee()
     {
         return $this->belongsTo(Direction::class, 'direction_id');
+    }
+
+    public function services()
+    {
+        return $this->hasMany(Service::class);
     }
 }

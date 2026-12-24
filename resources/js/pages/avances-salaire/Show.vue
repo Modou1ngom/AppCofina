@@ -9,6 +9,11 @@ import InputError from '@/components/InputError.vue';
 import SignaturePad from '@/components/SignaturePad.vue';
 import { computed, ref, watch } from 'vue';
 
+import { useAppDialog } from '@/composables/useAppDialog';
+
+
+const { confirmer: confirmerDialogue } = useAppDialog();
+
 interface BaremeAvance {
     key: string;
     label: string;
@@ -473,8 +478,8 @@ const saveBrouillon = () => {
     editForm.patch(`/avances-salaire/${props.demande.id}`, { preserveScroll: true });
 };
 
-const soumettre = () => {
-    if (!confirm('Soumettre cette demande aux RH ?')) return;
+const soumettre = async () => {
+    if (!await confirmerDialogue('Soumettre cette demande aux RH ?')) return;
     router.post(`/avances-salaire/${props.demande.id}/soumettre`, {}, { preserveScroll: true });
 };
 

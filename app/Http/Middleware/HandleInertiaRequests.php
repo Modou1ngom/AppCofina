@@ -57,7 +57,7 @@ class HandleInertiaRequests extends Middleware
                 $profil->load('roles');
                 $roles = array_values(array_unique(array_merge(
                     $roles,
-                    $profil->roles->pluck('slug')->toArray(),
+                    $profil->roles->where('actif', true)->pluck('slug')->toArray(),
                 )));
                 $sig = SigStaff::query()->where('profile_id', $profil->id)->first();
                 $sigStaffFiche = [
@@ -85,16 +85,34 @@ class HandleInertiaRequests extends Middleware
             /** Jeton CSRF à jour pour les requêtes fetch hors Inertia (le meta du layout initial peut être périmé). */
             'csrf_token' => csrf_token(),
             'flash' => [
-                'success' => $request->session()->get('success'),
+                'success' => $request->session()->get('success') ?? $request->session()->get('status'),
                 'import_erreurs' => $request->session()->get('import_erreurs', []),
                 'error' => $request->session()->get('error'),
             ],
             'name' => config('app.name'),
             'quote' => ['message' => trim($message), 'author' => trim($author)],
             'auth' => [
-                'user' => $user,
+                'user' => $user ? [
+                    'id' => $user->id,
+                    'name' => $user->name,
+                    'email' => $user->email,
+                    'email_verified_at' => $user->email_verified_at,
+                    'avatar' => $user->avatar ?? null,
+                ] : null,
                 'derniereConnexion' => $derniereConnexion,
-                'profil' => $profil,
+                'profil' => $profil ? [
+                    'id' => $profil->id,
+                    'prenom' => $profil->prenom,
+                    'nom' => $profil->nom,
+                    'matricule' => $profil->matricule,
+                    'fonction' => $profil->fonction,
+                    'departement' => $profil->departement,
+                    'entite' => $profil->entite,
+                    'site' => $profil->site,
+                    'filiale_id' => $profil->filiale_id,
+                    'email' => $profil->email,
+                    'photo_identite_nom' => $profil->photo_identite_nom,
+                ] : null,
                 'roles' => $roles,
                 'isAdmin' => $user ? $user->isAdmin() : false,
                 'isSuperAdmin' => $user ? $user->isSuperAdmin() : false,
@@ -104,6 +122,7 @@ class HandleInertiaRequests extends Middleware
                 'isResponsableRh' => $user ? ($user->isResponsableRh() || in_array('responsable_rh', $roles, true) || in_array('responsable-rh', $roles, true)) : false,
                 'peutGererRemuneration' => $user ? $user->peutGererRemuneration() : false,
                 'peutGererPerformance' => $user ? $user->peutGererPerformance() : false,
+                'peutGererMouvements' => $user ? $user->peutGererMouvements() : false,
                 'isAudit' => $user ? $user->isAudit() : false,
                 'canVoirHistoriqueMissions' => $user ? $user->peutVoirHistoriqueMissions() : false,
                 'isFacilities' => $user ? $user->isFacilities() : false,

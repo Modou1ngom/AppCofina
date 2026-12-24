@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Support\ProfilOrganisationSync;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 
@@ -27,12 +28,25 @@ class Agence extends Model
         'longitude' => 'float',
     ];
 
+    protected static function booted(): void
+    {
+        static::saved(function (Agence $agence): void {
+            ProfilOrganisationSync::rattacherSelonNom('agences', 'site', 'agence_id', $agence->nom);
+        });
+    }
+
     /**
-     * Relation avec les profils (basée sur le nom de l'agence)
+     * Profils de l'agence : clé étrangère, puis libellé historique.
      */
     public function profils()
     {
-        return Profil::where('site', $this->nom);
+        return Profil::query()->where(function ($query) {
+            $query->where('agence_id', $this->id)
+                ->orWhere(function ($sansCle) {
+                    $sansCle->whereNull('agence_id')
+                        ->where('site', $this->nom);
+                });
+        });
     }
 
     /**

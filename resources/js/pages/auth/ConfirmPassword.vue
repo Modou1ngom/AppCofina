@@ -11,10 +11,10 @@ import { LoaderCircle } from 'lucide-vue-next';
 
 <template>
     <AuthLayout
-        title="Confirm your password"
-        description="This is a secure area of the application. Please confirm your password before continuing."
+        title="Confirmez votre mot de passe"
+        description="Cette zone de l'application est sécurisée. Confirmez votre mot de passe avant de continuer."
     >
-        <Head title="Confirm password" />
+        <Head title="Confirmer le mot de passe" />
 
         <Form
             v-bind="store.form()"
@@ -23,7 +23,7 @@ import { LoaderCircle } from 'lucide-vue-next';
         >
             <div class="space-y-6">
                 <div class="grid gap-2">
-                    <Label htmlFor="password">Password</Label>
+                    <Label htmlFor="password">Mot de passe</Label>
                     <Input
                         id="password"
                         type="password"
@@ -47,7 +47,7 @@ import { LoaderCircle } from 'lucide-vue-next';
                             v-if="processing"
                             class="h-5 w-5 animate-spin"
                         />
-                        Confirm Password
+                        Confirmer le mot de passe
                     </Button>
                 </div>
             </div>

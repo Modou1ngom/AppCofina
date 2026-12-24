@@ -3,11 +3,16 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Api\StoreApplicationRequest;
+use App\Http\Requests\Api\UpdateApplicationRequest;
 use App\Models\Application;
+use App\Services\AuditLogger;
 use Illuminate\Http\Request;
 
 class ApplicationController extends Controller
 {
+    public function __construct(private AuditLogger $audit) {}
+
     /**
      * Liste toutes les applications (actives par défaut)
      */
@@ -15,13 +20,11 @@ class ApplicationController extends Controller
     {
         $query = Application::query();
 
-        // Filtrer par statut actif si demandé
         if ($request->has('actif')) {
             $actif = filter_var($request->input('actif'), FILTER_VALIDATE_BOOLEAN);
             $query->where('actif', $actif);
         }
 
-        // Trier par ordre puis par nom
         $applications = $query->ordered()->get();
 
         return response()->json($applications);
@@ -30,14 +33,9 @@ class ApplicationController extends Controller
     /**
      * Crée une nouvelle application
      */
-    public function store(Request $request)
+    public function store(StoreApplicationRequest $request)
     {
-        $validated = $request->validate([
-            'nom' => 'required|string|max:255|unique:applications,nom',
-            'description' => 'nullable|string',
-            'actif' => 'boolean',
-            'ordre' => 'integer|min:0',
-        ]);
+        $validated = $request->validated();
 
         $application = Application::create([
             'nom' => $validated['nom'],
@@ -45,6 +43,8 @@ class ApplicationController extends Controller
             'actif' => $validated['actif'] ?? true,
             'ordre' => $validated['ordre'] ?? 0,
         ]);
+
+        $this->audit->log('api.application.created', $application, null, $validated, 'Création application via API');
 
         return response()->json($application, 201);
     }
@@ -60,16 +60,19 @@ class ApplicationController extends Controller
     /**
      * Met à jour une application
      */
-    public function update(Request $request, Application $application)
+    public function update(UpdateApplicationRequest $request, Application $application)
     {
-        $validated = $request->validate([
-            'nom' => 'sometimes|required|string|max:255|unique:applications,nom,' . $application->id,
-            'description' => 'nullable|string',
-            'actif' => 'boolean',
-            'ordre' => 'integer|min:0',
-        ]);
-
+        $old = $application->only(['nom', 'description', 'actif', 'ordre']);
+        $validated = $request->validated();
         $application->update($validated);
+
+        $this->audit->log(
+            'api.application.updated',
+            $application,
+            $old,
+            $application->only(['nom', 'description', 'actif', 'ordre']),
+            'Mise à jour application via API',
+        );
 
         return response()->json($application);
     }
@@ -79,10 +82,13 @@ class ApplicationController extends Controller
      */
     public function destroy(Application $application)
     {
+        $snapshot = $application->only(['id', 'nom']);
         $application->delete();
 
+        $this->audit->log('api.application.deleted', null, $snapshot, null, 'Suppression application via API');
+
         return response()->json([
-            'message' => 'Application supprimée avec succès'
+            'message' => 'Application supprimée avec succès',
         ]);
     }
 }

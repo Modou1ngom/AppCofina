@@ -3,9 +3,10 @@ import { Head, Link, router, usePage } from '@inertiajs/vue3';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { type BreadcrumbItem } from '@/types';
 import DataTable, { type Column } from '@/components/DataTable.vue';
+import ListeFiltres from '@/components/ListeFiltres.vue';
 import { getInitials } from '@/composables/useInitials';
 import { computed } from 'vue';
-import { Filter, Upload, Download, ShieldCheck, Plus, MoreHorizontal } from 'lucide-vue-next';
+import { Upload, Download, ShieldCheck, Plus, MoreHorizontal } from 'lucide-vue-next';
 import { Input } from '@/components/ui/input';
 import {
     DropdownMenu,
@@ -15,20 +16,36 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { ref } from 'vue';
 
+import { useAppDialog } from '@/composables/useAppDialog';
+
+
+const { confirmer: confirmerDialogue } = useAppDialog();
+
 const page = usePage();
 const peutGererPerformance = computed(() => {
-    const auth = page.props.auth as {
-        isAdmin?: boolean;
-        isResponsableRh?: boolean;
-        peutGererPerformance?: boolean;
-    } | undefined;
+    const auth = page.props.auth as { peutGererPerformance?: boolean } | undefined;
 
-    return Boolean(auth?.peutGererPerformance || auth?.isAdmin || auth?.isResponsableRh);
+    return Boolean(auth?.peutGererPerformance);
+});
+const peutGererRemuneration = computed(() => {
+    const auth = page.props.auth as { peutGererRemuneration?: boolean } | undefined;
+
+    return Boolean(auth?.peutGererRemuneration);
+});
+const peutGererMouvements = computed(() => {
+    const auth = page.props.auth as { peutGererMouvements?: boolean } | undefined;
+
+    return Boolean(auth?.peutGererMouvements);
 });
 const peutDeleguerRemuneration = computed(() => {
     const auth = page.props.auth as { isResponsableRh?: boolean } | undefined;
 
     return Boolean(auth?.isResponsableRh);
+});
+const peutExporterRevueAcces = computed(() => {
+    const auth = page.props.auth as { isExecuteurIt?: boolean } | undefined;
+
+    return Boolean(auth?.isExecuteurIt);
 });
 
 interface Profil {
@@ -63,6 +80,7 @@ interface Props {
 const props = defineProps<Props>();
 
 // Filtres
+const filtresOuverts = ref(typeof window !== 'undefined' && window.location.search.length > 1);
 const filters = ref({
     statut: '',
     departement: '',
@@ -77,6 +95,7 @@ const filters = ref({
     office: '',
     nationalite_rh: '',
     contrat_rh: '',
+    au: '',
 });
 
 const applyFilters = () => {
@@ -124,6 +143,7 @@ const initializeFilters = () => {
     filters.value.office = urlParams.get('office') || '';
     filters.value.nationalite_rh = urlParams.get('nationalite_rh') || '';
     filters.value.contrat_rh = urlParams.get('contrat_rh') || '';
+    filters.value.au = urlParams.get('au') || '';
 };
 
 // Initialiser au chargement
@@ -137,6 +157,19 @@ const libellesAlerte: Record<string, string> = {
     departs: 'Départs prévus',
 };
 
+const libelleSnapshot = (libelle: string) => {
+    if (!filters.value.au) {
+        return libelle;
+    }
+
+    const [annee, mois, jour] = filters.value.au.split('-');
+    if (!annee || !mois || !jour) {
+        return libelle;
+    }
+
+    return `${libelle} au ${jour}/${mois}/${annee}`;
+};
+
 const libelleFiltreTableau = computed(() => {
     if (filters.value.alerte) {
         return libellesAlerte[filters.value.alerte] || 'Filtre du tableau de bord';
@@ -146,33 +179,38 @@ const libelleFiltreTableau = computed(() => {
             ? filters.value.population_rh
             : 'Front / Back Office';
         if (filters.value.office === 'front') {
-            return `${base} — Front Office`;
+            return libelleSnapshot(`${base} — Front Office`);
         }
         if (filters.value.office === 'back') {
-            return `${base} — Back Office`;
+            return libelleSnapshot(`${base} — Back Office`);
         }
-        return base;
+        return libelleSnapshot(base);
     }
     if (filters.value.nationalite_rh) {
-        return filters.value.nationalite_rh === 'tous'
-            ? 'Nationalité (CDI+CDD)'
-            : `Nationalité — ${filters.value.nationalite_rh}`;
+        return libelleSnapshot(
+            filters.value.nationalite_rh === 'tous'
+                ? 'Nationalité (CDI+CDD)'
+                : `Nationalité — ${filters.value.nationalite_rh}`,
+        );
     }
     if (filters.value.contrat_rh) {
-        return `Contrat — ${filters.value.contrat_rh}`;
+        return libelleSnapshot(`Contrat — ${filters.value.contrat_rh}`);
     }
     const categorie = filters.value.categorie_rh || 'Effectif actif';
     if (filters.value.sexe === 'f') {
-        return `${categorie} — Femmes`;
+        return libelleSnapshot(`${categorie} — Femmes`);
     }
     if (filters.value.sexe === 'h') {
-        return `${categorie} — Hommes`;
+        return libelleSnapshot(`${categorie} — Hommes`);
     }
     if (filters.value.sexe === 'nr') {
-        return `${categorie} — Genre non renseigné`;
+        return libelleSnapshot(`${categorie} — Genre non renseigné`);
     }
     if (filters.value.categorie_rh) {
-        return categorie;
+        return libelleSnapshot(categorie);
+    }
+    if (filters.value.au) {
+        return libelleSnapshot('Effectif');
     }
     return '';
 });
@@ -185,12 +223,13 @@ const retirerAlerte = () => {
     filters.value.office = '';
     filters.value.nationalite_rh = '';
     filters.value.contrat_rh = '';
+    filters.value.au = '';
     applyFilters();
 };
 
 const currentPage = computed(() => props.profils.current_page || props.profils.meta?.current_page || 1);
 const totalItems = computed(() => props.profils.total || props.profils.meta?.total || 0);
-const perPage = computed(() => props.profils.per_page || props.profils.meta?.per_page || 5);
+const perPage = computed(() => props.profils.per_page || props.profils.meta?.per_page || 15);
 
 const handlePageChange = (page: number) => {
     const urlParams = new URLSearchParams(window.location.search);
@@ -227,8 +266,8 @@ const breadcrumbs: BreadcrumbItem[] = [
     },
 ];
 
-const deleteProfil = (id: number) => {
-    if (confirm('Êtes-vous sûr de vouloir supprimer ce profil ?')) {
+const deleteProfil = async (id: number) => {
+    if (await confirmerDialogue('Êtes-vous sûr de vouloir supprimer ce profil ?')) {
         router.delete(`/profils/${id}`);
     }
 };
@@ -282,8 +321,8 @@ const columns: Column[] = [
         title: 'E-mail',
     },
     {
-        key: 'departement',
-        title: 'Département',
+        key: 'site',
+        title: 'Site',
     },
     {
         key: 'statut',
@@ -304,7 +343,8 @@ const tableData = computed(() => {
         matricule: profil.matricule,
         email: profil.email || '—',
         fonction: profil.fonction || '—',
-        departement: profil.departement || '—',
+        departement: profil.departement || '',
+        site: profil.site || '—',
         statut: profil.statut,
         pointage_statut: profil.pointage_statut,
         profil: profil,
@@ -326,7 +366,7 @@ const tableData = computed(() => {
                     <p class="rounded-full bg-white px-3.5 py-1.5 text-sm font-semibold text-[#0F172A] ring-1 ring-[#E6EAF2]">
                         {{ totalItems }} profil{{ totalItems > 1 ? 's' : '' }}
                     </p>
-                    <Link href="/profils/create" class="inline-flex h-10 items-center gap-2 rounded-lg bg-[#2563EB] px-3.5 text-sm font-semibold text-white hover:bg-[#1D4ED8]">
+                    <Link href="/profils/create" class="inline-flex h-10 items-center gap-2 rounded-lg bg-[#9F1239] px-3.5 text-sm font-semibold text-white hover:bg-[#881337]">
                         <Plus class="h-4 w-4" />
                         Créer un profil
                     </Link>
@@ -337,13 +377,28 @@ const tableData = computed(() => {
                     <Download class="h-4 w-4" />
                     Exporter
                 </button>
-                <button type="button" :class="boutonSecondaire" title="Extrait matricule, identité, contrat, départ et e-mail pour la revue des accès" @click="exportRevueAcces">
+                <button
+                    v-if="peutExporterRevueAcces"
+                    type="button"
+                    :class="boutonSecondaire"
+                    title="Extrait matricule, identité, contrat, départ et e-mail pour la revue des accès"
+                    @click="exportRevueAcces"
+                >
                     <ShieldCheck class="h-4 w-4" />
                     Revue des accès
                 </button>
                 <button type="button" :class="boutonSecondaire" @click="router.visit('/profils/import')">
                     <Upload class="h-4 w-4" />
                     Importer
+                </button>
+                <button
+                    v-if="peutGererRemuneration"
+                    type="button"
+                    :class="boutonSecondaire"
+                    @click="router.visit('/profils/remunerations/import')"
+                >
+                    <Upload class="h-4 w-4" />
+                    Salaires
                 </button>
                 <button
                     v-if="peutGererPerformance"
@@ -361,8 +416,11 @@ const tableData = computed(() => {
                 >
                     Délégations RH
                 </Link>
-                <Link href="/profils/mouvements" :class="boutonSecondaire">
+                <Link v-if="peutGererMouvements" href="/profils/mouvements" :class="boutonSecondaire">
                     Mouvements
+                </Link>
+                <Link v-if="peutGererMouvements" href="/profils/parcours" :class="boutonSecondaire">
+                    Parcours
                 </Link>
             </div>
 
@@ -373,11 +431,7 @@ const tableData = computed(() => {
                 </button>
             </p>
 
-            <section class="rounded-2xl border border-[#E6EAF2] bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
-                <div class="mb-3 flex items-center gap-2">
-                    <Filter class="h-4 w-4 text-[#94A3B8]" />
-                    <h2 class="text-sm font-semibold text-[#0F172A]">Filtres</h2>
-                </div>
+            <ListeFiltres v-model="filtresOuverts">
                 <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
                     <div>
                         <label class="mb-1.5 block text-[13px] font-medium text-[#475569]">Statut</label>
@@ -421,14 +475,14 @@ const tableData = computed(() => {
                     </div>
                 </div>
                 <div class="mt-4 flex flex-wrap gap-2">
-                    <button type="button" class="inline-flex h-10 items-center rounded-lg bg-[#2563EB] px-4 text-sm font-semibold text-white hover:bg-[#1D4ED8]" @click="applyFilters">
+                    <button type="button" class="inline-flex h-10 items-center rounded-lg bg-[#9F1239] px-4 text-sm font-semibold text-white hover:bg-[#881337]" @click="applyFilters">
                         Appliquer les filtres
                     </button>
                     <button type="button" class="inline-flex h-10 items-center rounded-lg px-3 text-sm font-medium text-[#475569] hover:bg-[#F8FAFC]" @click="() => { filters.statut = ''; filters.departement = ''; filters.fonction = ''; filters.site = ''; filters.type_contrat = ''; filters.search = ''; applyFilters(); }">
                         Réinitialiser
                     </button>
                 </div>
-            </section>
+            </ListeFiltres>
 
             <DataTable
                 :headers="columns"
@@ -457,8 +511,9 @@ const tableData = computed(() => {
                     <span class="text-sm text-slate-700">{{ item.matricule }}</span>
                 </template>
 
-                <template #item.departement="{ item }">
-                    <span class="text-sm text-slate-700">{{ item.departement }}</span>
+                <template #item.site="{ item }">
+                    <span class="block text-sm text-slate-700">{{ item.site }}</span>
+                    <span v-if="item.departement" class="block text-xs text-[#64748B]">{{ item.departement }}</span>
                 </template>
 
                 <template #item.statut="{ item }">
@@ -482,8 +537,8 @@ const tableData = computed(() => {
                         <DropdownMenuContent align="end" class="w-52">
                             <DropdownMenuItem @click="router.visit(`/profils/${item.id}`)">Voir la fiche</DropdownMenuItem>
                             <DropdownMenuItem @click="router.visit(`/profils/${item.id}/edit`)">Modifier</DropdownMenuItem>
-                            <DropdownMenuItem v-if="item.statut === 'actif'" @click="router.visit(`/profils/mouvements/changement-poste?profil_id=${item.id}`)">Changement de poste</DropdownMenuItem>
-                            <DropdownMenuItem v-if="item.statut === 'actif'" @click="router.visit(`/profils/mouvements/depart?profil_id=${item.id}`)">Déclarer un départ</DropdownMenuItem>
+                            <DropdownMenuItem v-if="peutGererMouvements && item.statut === 'actif'" @click="router.visit(`/profils/mouvements/changement-poste?profil_id=${item.id}`)">Changement de poste</DropdownMenuItem>
+                            <DropdownMenuItem v-if="peutGererMouvements && item.statut === 'actif'" @click="router.visit(`/profils/mouvements/depart?profil_id=${item.id}`)">Déclarer un départ</DropdownMenuItem>
                             <DropdownMenuItem variant="destructive" @click="deleteProfil(item.id)">Supprimer</DropdownMenuItem>
                         </DropdownMenuContent>
                     </DropdownMenu>

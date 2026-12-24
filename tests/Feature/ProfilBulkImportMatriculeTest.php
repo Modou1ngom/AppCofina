@@ -3,7 +3,7 @@
 use App\Models\Profil;
 use App\Services\ProfilBulkImportService;
 
-test('un matricule numerique 803 est remplace par M0803 a l import', function () {
+test('l import conserve le matricule existant 803 meme si le fichier indique M0803', function () {
     $profil = Profil::query()->create([
         'matricule' => '803',
         'prenom' => 'Dieynaba',
@@ -31,9 +31,10 @@ test('un matricule numerique 803 est remplace par M0803 a l import', function ()
 
     expect($result['updated'])->toBe(1)
         ->and($result['created'])->toBe(0)
-        ->and($profil->matricule)->toBe('M0803')
+        ->and($profil->matricule)->toBe('803')
         ->and($profil->matricule_sirh)->toBe('803')
-        ->and($profil->email)->toBe('dieynaba.ba@cofinacorp.com');
+        ->and($profil->email)->toBe('dieynaba.ba@cofinacorp.com')
+        ->and(Profil::query()->count())->toBe(1);
 });
 
 test('l import prend en charge les colonnes etendues du dossier', function () {
@@ -88,14 +89,14 @@ test('l import prend en charge les colonnes etendues du dossier', function () {
         ->and($profil->departement)->toBe('IT')
         ->and($profil->pays)->toBe('Sénégal')
         ->and($profil->ville)->toBe('Dakar')
-        ->and($profil->mode_travail)->toBe('Présentiel')
+        ->and($profil->mode_travail)->toBe('presentiel')
         ->and($profil->email_personnel)->toBe('jean.perso@gmail.com')
         ->and($profil->code_poste)->toBe('DIR-IT')
         ->and($profil->n_plus_1_id)->toBe($manager->id)
         ->and($profil->date_derniere_affectation?->format('Y-m-d'))->toBe('2024-06-01');
 });
 
-test('un ancien matricule est remplace par M0803 quand l e-mail correspond', function () {
+test('un ancien matricule reste inchange quand l e-mail correspond', function () {
     $profil = Profil::query()->create([
         'matricule' => 'M0007',
         'prenom' => 'Dieynaba',
@@ -121,7 +122,82 @@ test('un ancien matricule est remplace par M0803 quand l e-mail correspond', fun
 
     $profil->refresh();
 
-    expect($profil->matricule)->toBe('M0803')
+    expect($profil->matricule)->toBe('M0007')
         ->and($profil->matricule_sirh)->toBe('803')
         ->and(Profil::query()->count())->toBe(1);
+});
+
+test('un nouveau profil garde le matricule ecrit dans le fichier', function () {
+    $result = app(ProfilBulkImportService::class)->process(
+        [
+            ['BA', 'Dieynaba', '803', 'dieynaba.ba@cofinacorp.com'],
+        ],
+        [
+            'nom' => 0,
+            'prenom' => 1,
+            'matricule' => 2,
+            'email' => 3,
+        ],
+        0,
+        null,
+    );
+
+    $profil = Profil::query()->where('email', 'dieynaba.ba@cofinacorp.com')->first();
+
+    expect($result['created'])->toBe(1)
+        ->and($profil)->not->toBeNull()
+        ->and($profil->matricule)->toBe('803');
+});
+
+test('l import sans matricule ne remplace pas le matricule d un profil existant', function () {
+    $profil = Profil::query()->create([
+        'matricule' => 'M0142',
+        'prenom' => 'Awa',
+        'nom' => 'DIOP',
+        'email' => 'awa.diop@cofina.test',
+        'statut' => 'actif',
+    ]);
+
+    app(ProfilBulkImportService::class)->process(
+        [
+            ['DIOP', 'Awa', 'awa.diop@cofina.test', 'Comptable'],
+        ],
+        [
+            'nom' => 0,
+            'prenom' => 1,
+            'email' => 2,
+            'fonction' => 3,
+        ],
+        0,
+        null,
+    );
+
+    $profil->refresh();
+
+    expect($profil->matricule)->toBe('M0142')
+        ->and($profil->fonction)->toBe('Comptable')
+        ->and(Profil::query()->count())->toBe(1);
+});
+
+test('le poste rec est enregistre comme fonction', function () {
+    $result = app(ProfilBulkImportService::class)->process(
+        [
+            ['NDIAYE', 'Mamadou Lamine', 'M0822', 'Responsable Conformité Filiale'],
+        ],
+        [
+            'nom' => 0,
+            'prenom' => 1,
+            'matricule' => 2,
+            'poste_rec' => 3,
+        ],
+        0,
+        null,
+    );
+
+    $profil = Profil::query()->where('matricule', 'M0822')->first();
+
+    expect($result['created'])->toBe(1)
+        ->and($profil)->not->toBeNull()
+        ->and($profil->poste_rec)->toBe('Responsable Conformité Filiale')
+        ->and($profil->fonction)->toBe('Responsable Conformité Filiale');
 });

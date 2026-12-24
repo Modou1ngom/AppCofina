@@ -7,6 +7,11 @@ import DataTable, { type Column } from '@/components/DataTable.vue';
 import { Code, Eye, Pencil, Trash2 } from 'lucide-vue-next';
 import { computed } from 'vue';
 
+import { useAppDialog } from '@/composables/useAppDialog';
+
+
+const { confirmer: confirmerDialogue } = useAppDialog();
+
 interface Application {
     id: number;
     nom: string;
@@ -33,7 +38,7 @@ const props = defineProps<Props>();
 
 const currentPage = computed(() => props.applications.current_page || props.applications.meta?.current_page || 1);
 const totalItems = computed(() => props.applications.total || props.applications.meta?.total || 0);
-const perPage = computed(() => props.applications.per_page || props.applications.meta?.per_page || 5);
+const perPage = computed(() => props.applications.per_page || props.applications.meta?.per_page || 15);
 
 const getStatusBadge = (actif: boolean) => {
     if (actif) {
@@ -132,8 +137,8 @@ const breadcrumbs: BreadcrumbItem[] = [
     },
 ];
 
-const deleteApplication = (id: number) => {
-    if (confirm('Êtes-vous sûr de vouloir supprimer cette application ?')) {
+const deleteApplication = async (id: number) => {
+    if (await confirmerDialogue('Êtes-vous sûr de vouloir supprimer cette application ?')) {
         router.delete(`/applications/${id}`);
     }
 };

@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Profil;
 use App\Models\Role;
 use App\Models\User;
+use App\Support\HierarchieN1Sync;
 use App\Support\ProfilDepartementRoleResolver;
 use Illuminate\Support\Facades\Hash;
 
@@ -74,6 +75,7 @@ class ProfilUserProvisioningService
 
         $this->attachFilialeFromProfil($user, $profil);
         $this->syncRolesFromProfil($user, $profil);
+        HierarchieN1Sync::synchroniserDepuisProfil($profil);
 
         return $user;
     }
@@ -87,6 +89,7 @@ class ProfilUserProvisioningService
 
         $this->attachFilialeFromProfil($user, $profil);
         $this->syncRolesFromProfil($user, $profil);
+        HierarchieN1Sync::synchroniserDepuisProfil($profil);
     }
 
     /**

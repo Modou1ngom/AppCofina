@@ -46,26 +46,26 @@ const modalConfig = computed<{
 }>(() => {
     if (props.twoFactorEnabled) {
         return {
-            title: 'Two-Factor Authentication Enabled',
+            title: 'Double authentification activée',
             description:
-                'Two-factor authentication is now enabled. Scan the QR code or enter the setup key in your authenticator app.',
-            buttonText: 'Close',
+                'La double authentification est maintenant activée. Scannez le QR code ou saisissez la clé dans votre application d\'authentification.',
+            buttonText: 'Fermer',
         };
     }
 
     if (showVerificationStep.value) {
         return {
-            title: 'Verify Authentication Code',
-            description: 'Enter the 6-digit code from your authenticator app',
-            buttonText: 'Continue',
+            title: 'Vérifier le code d\'authentification',
+            description: 'Saisissez le code à 6 chiffres de votre application d\'authentification',
+            buttonText: 'Continuer',
         };
     }
 
     return {
-        title: 'Enable Two-Factor Authentication',
+        title: 'Activer la double authentification',
         description:
-            'To finish enabling two-factor authentication, scan the QR code or enter the setup key in your authenticator app',
-        buttonText: 'Continue',
+            'Pour terminer l\'activation, scannez le QR code ou saisissez la clé dans votre application d\'authentification',
+        buttonText: 'Continuer',
     };
 });
 
@@ -190,7 +190,7 @@ watch(
                                 class="absolute inset-0 top-1/2 h-px w-full bg-border"
                             />
                             <span class="relative bg-card px-2 py-1"
-                                >or, enter the code manually</span
+                                >ou saisissez le code manuellement</span
                             >
                         </div>
 
@@ -278,7 +278,7 @@ watch(
                                     @click="showVerificationStep = false"
                                     :disabled="processing"
                                 >
-                                    Back
+                                    Retour
                                 </Button>
                                 <Button
                                     type="submit"
@@ -287,7 +287,7 @@ watch(
                                         processing || codeValue.length < 6
                                     "
                                 >
-                                    Confirm
+                                    Confirmer
                                 </Button>
                             </div>
                         </div>

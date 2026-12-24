@@ -25,7 +25,7 @@ const onglets = computed(() =>
         { id: 'enfants', label: props.tableau.structure.libelle_enfants, icone: Building2, visible: props.tableau.enfants.length > 0 },
         { id: 'collaborateurs', label: props.tableau.structure.type === 'departement' ? 'Liste des collaborateurs' : 'Collaborateurs', icone: Users, visible: true },
         { id: 'masse', label: 'Masse salariale', icone: Wallet, visible: props.tableau.peut_voir_salaire && props.tableau.kpis.masse_annuelle !== null },
-        { id: 'performance', label: 'Performance', icone: Target, visible: props.tableau.peut_voir_salaire || props.tableau.evaluations.length > 0 },
+        { id: 'performance', label: 'Performance', icone: Target, visible: props.tableau.peut_voir_performance },
         { id: 'habilitations', label: 'Habilitations', icone: KeyRound, visible: true },
     ].filter((item) => item.visible),
 );
@@ -57,7 +57,7 @@ const colonneEnfants = computed(() => {
         return types[0];
     }
 
-    return props.tableau.structure.type === 'departement' ? 'Service' : 'Département';
+    return types.includes('Agence') ? 'Structure' : (props.tableau.structure.type === 'departement' ? 'Service' : 'Département');
 });
 
 const donut = computed(() => {
@@ -137,6 +137,9 @@ const hauteur = (valeur: number, serie: Point[]) => {
                         <p class="mt-1 max-w-xl text-sm italic text-[#475569]">
                             {{ tableau.structure.description || `${tableau.structure.libelle_type} ${tableau.structure.nom}` }}
                         </p>
+                        <p v-if="tableau.structure.parent" class="mt-1 text-sm text-[#475569]">
+                            <Link :href="tableau.structure.parent.href" class="font-medium text-[#1D4ED8] hover:underline">{{ tableau.structure.parent.nom }}</Link>
+                        </p>
                         <div class="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
                             <Link v-if="peutModifier" :href="tableau.structure.url_modifier" class="font-medium text-[#1D4ED8]">Modifier</Link>
                             <slot name="actions" />
@@ -167,6 +170,7 @@ const hauteur = (valeur: number, serie: Point[]) => {
                             <p v-if="tableau.kpis.masse_annuelle !== null" class="text-xs font-semibold text-[#0F172A]">FCFA</p>
                             <p class="text-xs text-[#0F172A]">Masse salariale annuelle</p>
                             <p v-if="tableau.kpis.masse_annuelle === null" class="text-xs text-[#64748B]">{{ tableau.peut_voir_salaire ? 'Non renseignée' : 'Réservée aux RH' }}</p>
+                            <Link v-if="tableau.peut_voir_salaire" href="/profils/remunerations/import" class="text-xs font-semibold text-[#1D4ED8] hover:underline">Importer les salaires</Link>
                             <p v-if="formatVariation(tableau.kpis.masse_variation)" class="mt-0.5 flex items-center gap-1 text-xs font-medium" :class="(tableau.kpis.masse_variation ?? 0) < 0 ? 'text-[#B91C1C]' : 'text-[#15803D]'">
                                 <ArrowDown v-if="(tableau.kpis.masse_variation ?? 0) < 0" class="h-3 w-3" />
                                 <ArrowUp v-else class="h-3 w-3" />
@@ -180,7 +184,7 @@ const hauteur = (valeur: number, serie: Point[]) => {
                         <div class="min-w-0">
                             <p class="text-xl font-bold leading-tight text-[#0F172A]">{{ tableau.kpis.performance === null ? '—' : tableau.kpis.performance }}</p>
                             <p class="text-xs text-[#0F172A]">Performance</p>
-                            <p class="text-xs text-[#64748B]">{{ tableau.kpis.performance === null ? (tableau.peut_voir_salaire ? 'Non renseignée' : 'Réservée aux RH') : 'Note moyenne' }}</p>
+                            <p class="text-xs text-[#64748B]">{{ tableau.kpis.performance === null ? (tableau.peut_voir_performance ? 'Non renseignée' : 'Réservée aux RH') : 'Note moyenne' }}</p>
                         </div>
                     </article>
                 </div>
@@ -229,7 +233,10 @@ const hauteur = (valeur: number, serie: Point[]) => {
 
             <section v-show="onglet === 'masse'" class="grid gap-4 xl:grid-cols-5">
                 <div class="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-sm xl:col-span-3">
-                    <h2 class="mb-4 flex items-center gap-2 text-sm font-semibold text-[#0F172A]"><span class="h-4 w-1 rounded-full bg-[#16A34A]"></span>Évolution de la masse salariale</h2>
+                    <div class="mb-4 flex items-center justify-between gap-3">
+                        <h2 class="flex items-center gap-2 text-sm font-semibold text-[#0F172A]"><span class="h-4 w-1 rounded-full bg-[#16A34A]"></span>Évolution de la masse salariale</h2>
+                        <Link v-if="tableau.peut_voir_salaire" href="/profils/remunerations/import" class="text-sm font-semibold text-[#1D4ED8] hover:underline">Importer</Link>
+                    </div>
                     <template v-if="tableau.kpis.masse_annuelle !== null">
                         <p class="text-3xl font-semibold text-[#0F172A]">{{ formatMontant(tableau.kpis.masse_annuelle) }} <span class="text-base font-medium text-[#64748B]">FCFA</span></p>
                         <p class="mt-1 text-sm text-[#64748B]">Somme des bruts mensuels renseignés, rapportée sur 12 mois. {{ tableau.kpis.masse_couverts }} collaborateur{{ tableau.kpis.masse_couverts > 1 ? 's' : '' }} sur {{ tableau.kpis.collaborateurs }}.</p>
@@ -286,7 +293,7 @@ const hauteur = (valeur: number, serie: Point[]) => {
                         </tbody>
                     </table>
                 </div>
-                <p v-else-if="tableau.peut_voir_salaire" class="mt-4 text-sm text-[#64748B]">Aucune évaluation enregistrée pour ces collaborateurs.</p>
+                <p v-else-if="tableau.peut_voir_performance" class="mt-4 text-sm text-[#64748B]">Aucune évaluation enregistrée pour ces collaborateurs.</p>
                 <p v-else class="mt-4 text-sm text-[#64748B]">Les évaluations sont réservées au responsable RH et aux administrateurs.</p>
             </section>
 

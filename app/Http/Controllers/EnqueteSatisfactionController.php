@@ -10,6 +10,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -84,7 +85,7 @@ class EnqueteSatisfactionController extends Controller
             $perPage = 10;
         }
 
-        $reponses = EnqueteSatisfactionReponse::query()
+        $reponses = $this->reponsesVisibles($request)
             ->with('filiale:id,nom')
             ->latest()
             ->paginate($perPage)
@@ -110,14 +111,15 @@ class EnqueteSatisfactionController extends Controller
             'reponses' => $reponses,
             'lienPublic' => $lienPublic,
             'stats' => [
-                'total' => EnqueteSatisfactionReponse::query()->count(),
-                'moyenne_globale' => round((float) EnqueteSatisfactionReponse::query()->avg('satisfaction_globale'), 2),
+                'total' => $this->reponsesVisibles($request)->count(),
+                'moyenne_globale' => round((float) $this->reponsesVisibles($request)->avg('satisfaction_globale'), 2),
             ],
         ]);
     }
 
     public function show(EnqueteSatisfactionReponse $enqueteSatisfaction): Response
     {
+        $this->autoriserReponse($enqueteSatisfaction);
         $r = $enqueteSatisfaction->loadMissing('filiale:id,nom');
 
         return Inertia::render('enquete-satisfaction/Show', [
@@ -154,7 +156,7 @@ class EnqueteSatisfactionController extends Controller
 
         [$du, $au] = $this->bornesPeriode($request, $periode);
 
-        $reponses = EnqueteSatisfactionReponse::query()
+        $reponses = $this->reponsesVisibles($request)
             ->with('suivis')
             ->when($du, fn ($q) => $q->whereDate('created_at', '>=', $du->toDateString()))
             ->when($au, fn ($q) => $q->whereDate('created_at', '<=', $au->toDateString()))
@@ -209,6 +211,8 @@ class EnqueteSatisfactionController extends Controller
 
     public function updateSuivi(Request $request, EnqueteSatisfactionReponse $enqueteSatisfaction): RedirectResponse
     {
+        $this->autoriserReponse($enqueteSatisfaction);
+
         $validated = $request->validate([
             'type' => ['required', Rule::in(array_keys(EnqueteSatisfactionReponse::CHAMPS_SUIVI))],
             'decision' => ['required', Rule::in(array_keys(EnqueteSatisfactionSuivi::DECISIONS))],
@@ -383,5 +387,24 @@ class EnqueteSatisfactionController extends Controller
             ->where('actif', true)
             ->orderBy('nom')
             ->get(['id', 'nom']);
+    }
+
+    private function reponsesVisibles(Request $request)
+    {
+        $query = EnqueteSatisfactionReponse::query();
+        $user = $request->user();
+        $user?->applyFilialeScopeToQuery($query);
+
+        return $query;
+    }
+
+    private function autoriserReponse(EnqueteSatisfactionReponse $reponse): void
+    {
+        $user = Auth::user();
+        abort_unless(
+            $user !== null && $user->canAccessFiliale($reponse->filiale_id ? (int) $reponse->filiale_id : null),
+            403,
+            'Vous n\'avez pas accès à cette réponse.',
+        );
     }
 }

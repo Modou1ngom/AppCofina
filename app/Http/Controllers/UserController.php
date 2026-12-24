@@ -12,7 +12,6 @@ use App\Support\ProfilDepartementRoleResolver;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 
 class UserController extends Controller
@@ -22,10 +21,15 @@ class UserController extends Controller
      */
     public function index(Request $request)
     {
-        $perPage = (int) $request->get('per_page', 5);
+        $perPage = (int) $request->get('per_page', 15);
         $user = Auth::user();
 
-        $query = User::with(['profil', 'roles', 'filiales', 'agences']);
+        $query = User::with([
+            'profil:id,nom,prenom,matricule,email,site,filiale_id,departement,fonction,telephone',
+            'roles',
+            'filiales',
+            'agences',
+        ]);
 
         if ($user) {
             $user->applyUserVisibilityScope($query);
@@ -70,7 +74,10 @@ class UserController extends Controller
                         $subQ->where('agences.id', $agence->id);
                     })->orWhereHas('profil', function ($subQ) use ($agence) {
                         // Compatibilite ascendante avec l'agence stockee sur le profil.
-                        $subQ->where('profiles.site', $agence->nom);
+                        $subQ->where(function ($profilSite) use ($agence) {
+                            $profilSite->where('profiles.agence_id', $agence->id)
+                                ->orWhere('profiles.site', $agence->nom);
+                        });
                     });
                 });
             }
@@ -81,7 +88,10 @@ class UserController extends Controller
             $departement = Departement::find($request->departement);
             if ($departement) {
                 $query->whereHas('profil', function ($q) use ($departement) {
-                    $q->where('profiles.departement', $departement->nom);
+                    $q->where(function ($profilDepartement) use ($departement) {
+                        $profilDepartement->where('profiles.departement_id', $departement->id)
+                            ->orWhere('profiles.departement', $departement->nom);
+                    });
                 });
             }
         }
@@ -159,20 +169,7 @@ class UserController extends Controller
      */
     public function store(Request $request)
     {
-        $validated = $request->validate([
-            'name' => 'required|string|max:255',
-            'email' => 'required|string|email|max:255|unique:users,email',
-            'password' => 'required|string|min:8|confirmed',
-            'must_change_password' => 'nullable|boolean',
-            'roles' => 'nullable|array',
-            'roles.*' => 'required|integer|exists:roles,id',
-            'profil_id' => 'required|integer|exists:profiles,id',
-            'filiales' => 'nullable|array',
-            'filiales.*' => 'required|integer|exists:filiales,id',
-            'agences' => 'nullable|array',
-            'agences.*' => 'required|integer|exists:agences,id',
-            'default_agence_id' => 'nullable|integer|exists:agences,id',
-        ]);
+        $validated = \App\Support\FormRequestResolver::validated($request, \App\Http\Requests\Users\StoreUserRequest::class);
 
         $user = User::create([
             'name' => $validated['name'],
@@ -209,7 +206,9 @@ class UserController extends Controller
 
         $roleIds = [];
         if ($request->has('roles') && is_array($validated['roles'] ?? null)) {
-            $roleIds = array_values(array_unique(array_map('intval', $validated['roles'])));
+            $roleIds = $this->rolesAutorisesPourSync(
+                array_values(array_unique(array_map('intval', $validated['roles']))),
+            );
         } elseif ($profil !== null) {
             $roleIds = $this->roleIdsFromProfilDepartement($profil);
         }
@@ -260,7 +259,12 @@ class UserController extends Controller
     public function show(User $user)
     {
         $this->authorizeUserAccess($user);
-        $user->load(['profil', 'roles', 'filiales', 'agences']);
+        $user->load([
+            'profil:id,nom,prenom,matricule,email,site,filiale_id,departement,fonction,telephone',
+            'roles',
+            'filiales',
+            'agences',
+        ]);
 
         return Inertia::render('users/Show', [
             'user' => $user,
@@ -283,7 +287,12 @@ class UserController extends Controller
         $filiales = $authUser
             ? $authUser->visibleFilialesQuery()->get(['id', 'nom'])
             : collect();
-        $user->load(['roles', 'profil', 'filiales', 'agences']);
+        $user->load([
+            'roles',
+            'profil:id,nom,prenom,matricule,email,site,filiale_id,departement,fonction,telephone',
+            'filiales',
+            'agences',
+        ]);
         $roles = $this->assignableRoles();
         $missingRoleIds = $user->roles->pluck('id')->diff($roles->pluck('id'));
         if ($missingRoleIds->isNotEmpty()) {
@@ -310,20 +319,7 @@ class UserController extends Controller
     {
         $this->authorizeUserAccess($user);
 
-        $validated = $request->validate([
-            'name' => 'required|string|max:255',
-            'email' => ['required', 'string', 'email', 'max:255', Rule::unique('users')->ignore($user->id)],
-            'password' => 'nullable|string|min:8|confirmed',
-            'must_change_password' => 'nullable|boolean',
-            'roles' => 'nullable|array',
-            'roles.*' => 'required|integer|exists:roles,id',
-            'profil_id' => 'nullable|integer|exists:profiles,id',
-            'filiales' => 'nullable|array',
-            'filiales.*' => 'required|integer|exists:filiales,id',
-            'agences' => 'nullable|array',
-            'agences.*' => 'required|integer|exists:agences,id',
-            'default_agence_id' => 'nullable|integer|exists:agences,id',
-        ]);
+        $validated = \App\Support\FormRequestResolver::validated($request, \App\Http\Requests\Users\UpdateUserRequest::class);
 
         $data = [
             'name' => $validated['name'],
@@ -376,10 +372,13 @@ class UserController extends Controller
         // Si le formulaire envoie roles, on respecte la sélection (multi-rôles).
         // Sinon on conserve les rôles existants (pas d'écrasement silencieux par le département).
         if ($request->has('roles')) {
-            $roleIds = array_values(array_unique(array_map(
-                'intval',
-                is_array($validated['roles'] ?? null) ? $validated['roles'] : [],
-            )));
+            $roleIds = $this->rolesAutorisesPourSync(
+                array_values(array_unique(array_map(
+                    'intval',
+                    is_array($validated['roles'] ?? null) ? $validated['roles'] : [],
+                ))),
+                $user,
+            );
         } else {
             $roleIds = $user->roles()->pluck('roles.id')->map(fn ($id) => (int) $id)->all();
             if ($roleIds === [] && $profil !== null) {
@@ -477,6 +476,26 @@ class UserController extends Controller
         }
 
         return $query->get(['id', 'nom', 'slug']);
+    }
+
+    /**
+     * @param  list<int>  $roleIds
+     * @return list<int>
+     */
+    private function rolesAutorisesPourSync(array $roleIds, ?User $cible = null): array
+    {
+        $autorises = $this->assignableRoles()->pluck('id')->map(fn ($id) => (int) $id);
+        $dejaPresents = $cible
+            ? $cible->roles()->pluck('roles.id')->map(fn ($id) => (int) $id)
+            : collect();
+
+        foreach ($roleIds as $roleId) {
+            if (! $autorises->contains($roleId) && ! $dejaPresents->contains($roleId)) {
+                abort(403, 'Vous ne pouvez pas attribuer ce rôle.');
+            }
+        }
+
+        return $roleIds;
     }
 
     /**

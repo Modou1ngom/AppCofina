@@ -30,6 +30,7 @@ class ProfilRemuneration extends Model
         'created_by',
         'mois_concerne',
         'date_integration',
+        'departement',
         'unite',
         'emploi_occupe',
         'qualification',
@@ -88,6 +89,41 @@ class ProfilRemuneration extends Model
     public function motifLabel(): string
     {
         return self::motifLabels()[$this->motif] ?? $this->motif;
+    }
+
+    /**
+     * Rubriques de paie non nulles, dans l'ordre du fichier salaire.
+     *
+     * @return list<array{libelle: string, montant: mixed}>
+     */
+    public function composantesAffichees(): array
+    {
+        $libelles = [
+            'salaire_base' => 'Salaire de base',
+            'sursalaire' => 'Sursalaire',
+            'indemnite_anciennete' => 'Ancienneté',
+            'logement' => 'Logement',
+            'affectation' => 'Affectation',
+            'interim' => 'Intérim',
+            'prime_exceptionnelle' => 'Prime exceptionnelle',
+            'commission' => 'Commission',
+            'caisse' => 'Caisse',
+            'transport_imposable' => 'Transport imposable',
+            'treizieme_mois' => '13e mois',
+            'gratification' => 'Gratification',
+            'conges' => 'Congés',
+        ];
+
+        $lignes = [];
+        foreach ($libelles as $champ => $libelle) {
+            $montant = $this->{$champ};
+            if ($montant === null || (float) $montant == 0.0) {
+                continue;
+            }
+            $lignes[] = ['libelle' => $libelle, 'montant' => $montant];
+        }
+
+        return $lignes;
     }
 
     public function profil(): BelongsTo

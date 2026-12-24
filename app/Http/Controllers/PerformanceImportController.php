@@ -70,7 +70,7 @@ class PerformanceImportController extends Controller
     private function autoriserDonneesSensibles(): void
     {
         if (! StaffDossierEtapes::peutVoirPerformance(Auth::user())) {
-            abort(403, 'La gestion de la performance est réservée au responsable RH, aux administrateurs ou à un délégataire.');
+            abort(403, 'La gestion de la performance est réservée au responsable RH ou à un délégataire.');
         }
     }
 }

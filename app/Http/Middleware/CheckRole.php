@@ -17,7 +17,7 @@ class CheckRole
     {
         $user = $request->user();
 
-        if (!$user) {
+        if (! $user) {
             return redirect()->route('login');
         }
 
@@ -26,28 +26,16 @@ class CheckRole
             return $next($request);
         }
 
-        // Les admins normaux ont accès à toutes les routes dans leur environnement
-        // (ils doivent avoir au moins une filiale assignée)
-        if ($user->isAdmin() && !$user->isSuperAdmin()) {
-            $userFiliales = $user->filiales()->get();
-            if ($userFiliales->isNotEmpty()) {
-                return $next($request);
-            }
-        }
-
-        // Vérifier si l'utilisateur a au moins un des rôles requis
         $hasRole = $user->hasAnyRole($roles);
-        
-        // Pour les rôles executeur_it ou it, vérifier aussi le profil IT
-        if (!$hasRole && (in_array('executeur_it', $roles) || in_array('it', $roles))) {
+
+        if (! $hasRole && (in_array('executeur_it', $roles, true) || in_array('it', $roles, true))) {
             $hasRole = $user->isExecuteurIt();
         }
 
-        if (!$hasRole) {
+        if (! $hasRole) {
             abort(403, 'Accès non autorisé. Vous n\'avez pas les permissions nécessaires.');
         }
 
         return $next($request);
     }
 }
-

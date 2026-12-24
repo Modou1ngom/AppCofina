@@ -13,6 +13,11 @@ import { missionPageBgCompact, missionFormCard, missionSectionViolet } from '@/l
 import { ArrowLeft, Briefcase, Save, Send } from 'lucide-vue-next';
 import { computed } from 'vue';
 
+import { useAppDialog } from '@/composables/useAppDialog';
+
+
+const { confirmer: confirmerDialogue } = useAppDialog();
+
 interface Mission {
     id: number;
     objet: string;
@@ -83,7 +88,7 @@ const messageIntroduction = computed(() => {
     return 'Corrigez les informations puis enregistrez ou resoumettez.';
 });
 
-const submit = (action: 'brouillon' | 'soumettre') => {
+const submit = async (action: 'brouillon' | 'soumettre') => {
     form.action = action;
 
     const msg = action === 'brouillon'
@@ -92,7 +97,7 @@ const submit = (action: 'brouillon' | 'soumettre') => {
             ? 'Soumettre cette mission pour validation N+1 ?'
             : 'Resoumettre cette mission pour validation N+1 ?';
 
-    if (!confirm(msg)) {
+    if (!await confirmerDialogue(msg)) {
         return;
     }
 

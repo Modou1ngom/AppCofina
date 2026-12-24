@@ -9,6 +9,11 @@ import InputError from '@/components/InputError.vue';
 import { computed, watch } from 'vue';
 import { AlertTriangle, Building2, CalendarDays, CreditCard, FileText, Info, Send, UserRound } from 'lucide-vue-next';
 
+import { useAppDialog } from '@/composables/useAppDialog';
+
+
+const { confirmer: confirmerDialogue } = useAppDialog();
+
 interface Profil {
     id: number;
     matricule: string;
@@ -147,8 +152,8 @@ watch(
     },
 );
 
-const submit = () => {
-    if (!confirm('Valider votre demande ? Elle sera transmise aux ressources humaines et ne pourra plus être modifiée.')) {
+const submit = async () => {
+    if (!await confirmerDialogue('Valider votre demande ? Elle sera transmise aux ressources humaines et ne pourra plus être modifiée.')) {
         return;
     }
     form.post('/avances-salaire', { preserveScroll: true });

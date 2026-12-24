@@ -13,6 +13,11 @@ import MissionSiteLogistiqueGrid, { type LigneLogistiqueSite } from '@/component
 import { Truck, Send, ArrowLeft, Calculator, Car, Plus, Trash2, Users } from 'lucide-vue-next';
 import { computed } from 'vue';
 
+import { useAppDialog } from '@/composables/useAppDialog';
+
+
+const { confirmer: confirmerDialogue, alerter } = useAppDialog();
+
 interface Chauffeur {
     selection_value: string;
     name: string;
@@ -262,22 +267,22 @@ const mettreAJourLogistiqueSites = (participantId: number, lignes: LigneLogistiq
     form.missionnaires_autonomes[index].logistique_sites = lignes;
 };
 
-const submit = () => {
+const submit = async () => {
     // Sécurité : un seul missionnaire non encore lié → l’associer avant validation.
     form.chauffeurs_logistique.forEach((_, index) => autoAssignerMissionnaireUnique(index));
 
     for (const bloc of form.chauffeurs_logistique) {
         if (!bloc.chauffeur_selection) {
-            alert('Veuillez sélectionner un chauffeur pour chaque bloc.');
+            await alerter('Veuillez sélectionner un chauffeur pour chaque bloc.');
             return;
         }
         if (bloc.participant_ids.length === 0) {
-            alert(`Veuillez sélectionner au moins un missionnaire pour le chauffeur « ${nomChauffeur(bloc.chauffeur_selection)} ».`);
+            await alerter(`Veuillez sélectionner au moins un missionnaire pour le chauffeur « ${nomChauffeur(bloc.chauffeur_selection)} ».`);
             return;
         }
     }
 
-    if (!confirm('Traiter la logistique et transmettre à la RH pour génération des ordres de mission ?')) {
+    if (!await confirmerDialogue('Traiter la logistique et transmettre à la RH pour génération des ordres de mission ?')) {
         return;
     }
 

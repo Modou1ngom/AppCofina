@@ -30,6 +30,11 @@ import {
 } from 'lucide-vue-next';
 import { computed, ref, watch } from 'vue';
 
+import { useAppDialog } from '@/composables/useAppDialog';
+
+
+const { confirmer: confirmerDialogue } = useAppDialog();
+
 interface Bareme {
     id: number;
     key: string;
@@ -195,8 +200,8 @@ const saveBareme = (id: number) => {
     });
 };
 
-const deleteBareme = (bareme: Bareme) => {
-    if (!confirm(`Supprimer le type « ${bareme.label} » ?`)) {
+const deleteBareme = async (bareme: Bareme) => {
+    if (!await confirmerDialogue(`Supprimer le type « ${bareme.label} » ?`)) {
         return;
     }
     router.delete(`/avances-salaire/parametrage/${bareme.id}`, { preserveScroll: true });
